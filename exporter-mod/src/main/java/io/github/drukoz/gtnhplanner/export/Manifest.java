@@ -53,6 +53,9 @@ public final class Manifest {
             w.name("exportedAt").value(Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
             w.name("packVersion").value(System.getProperty("gtnhplanner.packVersion", "unknown"));
             w.name("gtVersion").value(gtVersion);
+            // the GT version this jar was compiled against (addon.gradle writes the resource); omitted when unknown
+            String builtAgainstGt = BuildInfo.gtVersion();
+            if (builtAgainstGt != null) w.name("builtAgainstGt").value(builtAgainstGt);
             w.name("mcVersion").value(mcVersion);
             w.name("loader").value(loader);
             w.name("mods").beginObject();

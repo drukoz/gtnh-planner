@@ -38,6 +38,12 @@ public final class MaterialsSection implements ExportSection {
         return "materials";
     }
 
+    /** The export goes on without the material table, whose GT enums one version may shape differently. */
+    @Override
+    public boolean optional() {
+        return true;
+    }
+
     @Override
     public void export(ExportContext ctx) throws IOException {
         writeMaterials(ctx);

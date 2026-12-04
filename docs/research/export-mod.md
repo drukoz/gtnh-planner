@@ -134,6 +134,8 @@ $ grep distributionUrl gradle/wrapper/gradle-wrapper.properties  →  …/gradle
 $ grep toolchainVersion gradle/gradle-daemon-jvm.properties      →  toolchainVersion=25
 ```
 
+**Choosing the GregTech API.** `gradle.properties` carries `gtVersion = 5.09.54.183` (the GT5-Unofficial of GTNH 2.9.0-RC-1); `dependencies.gradle` compiles against `com.github.GTNewHorizons:GT5-Unofficial:${gtVersion}:dev`, so `./gradlew assemble -PgtVersion=<v>` builds the exporter against another release. The same value is written into the jar as `gtnhplannerexport/build-info.properties` (task `writeGtnhPlannerBuildInfo`, addon.gradle), which `BuildInfo` reads and `manifest.json` reports as `builtAgainstGt`. On a pack whose GregTech differs, a section that uses a missing class or member throws a `LinkageError`; `Exporter` reports it as `section <name> does not match this pack's API: <missing symbol>`, skips the section when it is optional, and exports everything else.
+
 **Java versions.** The following come from GTNHGradle 2.0.33 `ToolchainModule.java` (https://github.com/GTNewHorizons/GTNHGradle/blob/2.0.33/src/main/java/com/gtnewhorizons/gtnhgradle/modules/ToolchainModule.java):
 
 - `case FALSE -> 8; case JABEL -> 17; case JVM_DOWNGRADER, MODERN -> 25;`

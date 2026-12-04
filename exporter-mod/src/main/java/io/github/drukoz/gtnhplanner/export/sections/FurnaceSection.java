@@ -33,6 +33,12 @@ public final class FurnaceSection implements ExportSection {
         return "recipesFurnace";
     }
 
+    /** The export goes on without the smelting recipes, whose GregTech lookups one version may lack. */
+    @Override
+    public boolean optional() {
+        return true;
+    }
+
     @Override
     public void export(ExportContext ctx) throws IOException {
         ItemTable items = ctx.items();
