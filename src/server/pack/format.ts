@@ -148,4 +148,7 @@ export interface ManifestFile {
   counts: Partial<Record<ExportFileKey | 'hatchRules', number>>;
   nameFailures: number; nameFailureSamples: string[]; sectionMillis: Record<string, number>;
   failedSections: string[]; skippedSections: string[]; warnings: string[];
+  // optional addition (export checks V2b): the GregTech version the exporter jar was built against, written by
+  // exporter builds from V1 on; the export checks warn when it differs from gtVersion
+  builtAgainstGt?: string;
 }

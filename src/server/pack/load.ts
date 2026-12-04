@@ -338,6 +338,7 @@ function toPackManifest(m: ManifestFile): PackManifest {
     counts: Object.fromEntries(Object.entries(m.counts).filter((e): e is [string, number] => e[1] !== undefined)),
     nameFailures: m.nameFailures, nameFailureSamples: m.nameFailureSamples, sectionMillis: m.sectionMillis,
     failedSections: m.failedSections, skippedSections: m.skippedSections, warnings: m.warnings,
+    builtAgainstGt: m.builtAgainstGt,
   };
 }
 
