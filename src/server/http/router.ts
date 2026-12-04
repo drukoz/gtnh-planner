@@ -1,12 +1,17 @@
 // Routing for the JSON API (architecture §7.1): route tables, path matching on the raw request path, JSON in and out,
 // and the error type handlers throw to answer with a status.
 
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http';
 import { gzipFor } from './compress.ts';
 
 export interface RequestContext {
   /** Display name from the X-Planner-Name header, URI-decoded and trimmed; null when absent or empty. */
   me: string | null;
+  /**
+   * The peer address of the connection, `''` when there is none (a Unix socket). The socket's own address only — a
+   * route that asks "is this this computer?" must not believe a forwarded header it cannot check.
+   */
+  ip: string;
   /**
    * The session cookie is valid, the password is off and the request sent no project token, or a project token let the
    * request into a `bearer` route (then `bearer` is set).
@@ -65,6 +70,24 @@ export function sendJson(res: ServerResponse, status: number, body: unknown): vo
     ...(gzipped === null ? {} : { 'Content-Encoding': 'gzip' }),
   });
   res.end(gzipped ?? text);
+}
+
+const CODE_OF_STATUS: Readonly<Record<number, string>> = { 400: 'bad-request', 404: 'not-found', 409: 'conflict', 413: 'too-large' };
+
+/** The error code of an HTTP status: the table's, else its reason phrase as a slug ("Service Unavailable" → service-unavailable). */
+export function codeOf(status: number): string {
+  return CODE_OF_STATUS[status] ?? (STATUS_CODES[status] ?? 'error').toLowerCase().replace(/[^a-z0-9]+/g, '-');
+}
+
+/** The `Content-Length` the client declared; null when it sent none (a chunked body). */
+export function declaredLength(req: IncomingMessage): number | null {
+  const header = req.headers['content-length'];
+  return header === undefined ? null : Number(header);
+}
+
+/** The client hung up: there is nobody left to answer. */
+export function clientGone(res: ServerResponse): boolean {
+  return res.destroyed || res.socket?.destroyed === true;
 }
 
 function tooLarge(maxBytes: number): HttpError {

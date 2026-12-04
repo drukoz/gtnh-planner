@@ -136,10 +136,10 @@ export async function resolveSource(cfg: WorldConfig, source: WorldSource, now: 
       return { kind: 'zip', path: join(layout.backupsDir, source.file), label: `backup ${source.file}` };
     }
     case 'upload': {
-      const meta = isUploadId(source.uploadId) ? await readUploadMeta(uploadDir(cfg.dataDir, source.uploadId)) : null;
+      const meta = await readUploadMetaOf(WORLD_UPLOADS, cfg.dataDir, source.uploadId);
       if (meta === null) throw new SourceError(400, 'Unknown upload');
       if (!meta.complete) throw new SourceError(409, 'The upload is not complete');
-      return { kind: 'dir', path: join(uploadDir(cfg.dataDir, source.uploadId), 'files'), label: `upload ${source.uploadId}` };
+      return { kind: 'dir', path: uploadFilesDir(WORLD_UPLOADS, cfg.dataDir, source.uploadId), label: `upload ${source.uploadId}` };
     }
     default:
       throw new SourceError(400, 'Unknown source kind');
@@ -210,13 +210,47 @@ export async function copyServerSideFiles(serverDir: string, worldId: string | n
   return { vpDir, drawersCfg: (await cloneIfPresent(join(serverDir, 'config', 'StorageDrawers.cfg'), drawersCfg)) ? drawersCfg : null };
 }
 
-// ---- Uploads: data/uploads/<uploadId>/upload.json and files/<rel> ----
+// ---- Uploads: one folder per upload, its `upload.json` and the files it takes ----
 
 const MiB = 1024 ** 2;
 // The limits live with the API types so the browser checks the same numbers (ledger ruling M-R8).
 export { UPLOAD_LIMITS, type UploadLimits } from '../../shared/types/world-api.ts';
 
-interface UploadMeta { createdAt: string; by: string | null; complete: boolean; files: number; bytes: number }
+export interface UploadMeta { createdAt: string; by: string | null; complete: boolean; files: number; bytes: number }
+
+/**
+ * One kind of upload (architecture §11.11, §11.56): the folder it lives in, the folder its files are stored in, the
+ * paths it takes, and how big its files may get. The world upload keeps `data/uploads/<id>/files` with `level.dat` and
+ * region files (spec §3.4); the pack upload (task U1b, `server/packs/uploads.ts`) aims this same machinery at the folder
+ * of its kind — an uploaded server folder at `data/servers/<id>`, an NEI dump at `data/dumps/<id>/files` — and takes any
+ * path that stays inside it.
+ */
+export interface UploadTarget {
+  /** The upload's own folder, its `upload.json` in it; absolute. Call only with an `isUploadId` id. */
+  dirOf(dataDir: string, uploadId: string): string;
+  /** The folder its files go in, under `dirOf`; `''` stores them in that folder itself. */
+  filesSub: string;
+  /** Why `rel` may not be stored, in the words of the 400; `''` when it may. Checked before any file system call. */
+  reject(rel: string): string;
+  /** The byte limit of one file at `rel`, taken from the upload's `limits`. */
+  fileLimit(rel: string, limits: UploadLimits): number;
+}
+
+/** The world upload (spec §3.4, §5): `data/uploads/<id>/files`, `level.dat` and region files only. */
+export const WORLD_UPLOADS: UploadTarget = {
+  dirOf: (dataDir, uploadId) => resolve(dataDir, 'uploads', uploadId),
+  filesSub: 'files',
+  reject: (rel) => (uploadKind(rel) === null
+    ? 'Only level.dat and region files (region/r.<x>.<z>.mca, DIM<n>/region/r.<x>.<z>.mca) can be uploaded'
+    : ''),
+  fileLimit: (rel, limits) => (uploadKind(rel) === 'level' ? limits.levelDat : limits.region),
+};
+
+/** The folder the files of one upload are stored in. Call only with an `isUploadId` id. */
+export function uploadFilesDir(at: UploadTarget, dataDir: string, uploadId: string): string {
+  const dir = at.dirOf(dataDir, uploadId);
+  return at.filesSub === '' ? dir : join(dir, at.filesSub);
+}
 
 /**
  * `level.dat` or a region file in its one canonical spelling (so no `..`, backslash, NUL or case variant). There is no
@@ -230,11 +264,6 @@ export function uploadKind(rel: string): 'level' | 'region' | null {
 
 export function isUploadId(s: string): boolean {
   return /^[0-9a-f]{32}$/.test(s);
-}
-
-/** Absolute, so one upload always has one key in `uploadQueues`. Call only with an `isUploadId` id. */
-function uploadDir(dataDir: string, uploadId: string): string {
-  return resolve(dataDir, 'uploads', uploadId);
 }
 
 async function readUploadMeta(dir: string): Promise<UploadMeta | null> {
@@ -283,10 +312,32 @@ function sizeText(bytes: number): string {
   return bytes >= 1024 * MiB ? `${bytes / (1024 * MiB)} GiB` : bytes >= MiB ? `${bytes / MiB} MiB` : `${bytes} bytes`;
 }
 
-export async function createUpload(dataDir: string, by: string | null): Promise<string> {
+/** The record of the upload of `at` with this id; null when there is none (an id of another kind is simply unknown). */
+export async function readUploadMetaOf(at: UploadTarget, dataDir: string, uploadId: string): Promise<UploadMeta | null> {
+  return isUploadId(uploadId) ? readUploadMeta(at.dirOf(dataDir, uploadId)) : null;
+}
+
+/**
+ * Marks the upload of `at` complete (repeating it is harmless) and answers its record, so its caller can read the files
+ * it holds; 404 for an id it does not know.
+ */
+export async function markUploadComplete(at: UploadTarget, dataDir: string, uploadId: string): Promise<UploadMeta> {
+  if (!isUploadId(uploadId)) throw new SourceError(404, 'Unknown upload');
+  const dir = at.dirOf(dataDir, uploadId);
+  return oneAtATime(dir, async () => {
+    const meta = await readUploadMeta(dir);
+    if (meta === null) throw new SourceError(404, 'Unknown upload');
+    if (meta.complete) return meta;
+    const done: UploadMeta = { ...meta, complete: true };
+    await writeUploadMeta(dir, done);
+    return done;
+  });
+}
+
+export async function createUpload(dataDir: string, by: string | null, at: UploadTarget = WORLD_UPLOADS): Promise<string> {
   const uploadId = randomBytes(16).toString('hex');
-  const dir = uploadDir(dataDir, uploadId);
-  await mkdir(join(dir, 'files'), { recursive: true });
+  const dir = at.dirOf(dataDir, uploadId);
+  await mkdir(uploadFilesDir(at, dataDir, uploadId), { recursive: true });
   await writeUploadMeta(dir, { createdAt: new Date().toISOString(), by, complete: false, files: 0, bytes: 0 });
   return uploadId;
 }
@@ -296,21 +347,24 @@ export async function createUpload(dataDir: string, by: string | null): Promise<
  * (413), the upload's state (404, 409) and its file count (413). The body streams through a byte meter into
  * `.<uuid>.part` next to the target and is renamed on success; any error removes the part file. A body longer or
  * shorter than `declaredLength` is a 400. Sending a path again replaces that file.
+ *
+ * `at` says where the upload lives and which paths and per-file sizes it takes; `limits` its total files and bytes. The
+ * defaults are the world upload's, so a world caller sends nothing extra.
  */
 export async function storeUploadFile(dataDir: string, uploadId: string, rel: string, body: Readable, declaredLength: number | null,
-  limits: UploadLimits = UPLOAD_LIMITS): Promise<void> {
+  limits: UploadLimits = UPLOAD_LIMITS, at: UploadTarget = WORLD_UPLOADS): Promise<void> {
   if (!isUploadId(uploadId)) throw new SourceError(404, 'Unknown upload');
-  const kind = uploadKind(rel);
-  if (kind === null) throw new SourceError(400, 'Only level.dat and region files (region/r.<x>.<z>.mca, DIM<n>/region/r.<x>.<z>.mca) can be uploaded');
-  const fileLimit = kind === 'level' ? limits.levelDat : limits.region;
+  const reason = at.reject(rel);
+  if (reason !== '') throw new SourceError(400, reason);
+  const fileLimit = at.fileLimit(rel, limits);
   const fileTooLarge = () => new SourceError(413, `${rel} is larger than ${sizeText(fileLimit)}`);
   const uploadTooLarge = () => new SourceError(413, `The upload is larger than ${sizeText(limits.total)}`);
   const tooManyFiles = () => new SourceError(413, `The upload has more than ${limits.files} files`);
   if (declaredLength !== null && declaredLength > fileLimit) throw fileTooLarge();
 
-  const dir = uploadDir(dataDir, uploadId);
+  const dir = at.dirOf(dataDir, uploadId);
   const meta = await openUpload(dir);
-  const dst = join(dir, 'files', rel);
+  const dst = join(uploadFilesDir(at, dataDir, uploadId), rel);
   const replaced = await fileSize(dst);
   if (replaced === null && meta.files >= limits.files) throw tooManyFiles();
   const room = limits.total - meta.bytes + (replaced ?? 0);
@@ -351,12 +405,14 @@ export async function storeUploadFile(dataDir: string, uploadId: string, rel: st
 /** Marks an upload complete (repeating it is harmless); 400 `level.dat is missing` without one, 404 for an unknown id. */
 export async function completeUpload(dataDir: string, uploadId: string): Promise<WorldSource> {
   if (!isUploadId(uploadId)) throw new SourceError(404, 'Unknown upload');
-  const dir = uploadDir(dataDir, uploadId);
+  const dir = WORLD_UPLOADS.dirOf(dataDir, uploadId);
   return oneAtATime(dir, async () => {
     const meta = await readUploadMeta(dir);
     if (meta === null) throw new SourceError(404, 'Unknown upload');
     if (!meta.complete) {
-      if ((await fileSize(join(dir, 'files', 'level.dat'))) === null) throw new SourceError(400, 'level.dat is missing');
+      if ((await fileSize(join(uploadFilesDir(WORLD_UPLOADS, dataDir, uploadId), 'level.dat'))) === null) {
+        throw new SourceError(400, 'level.dat is missing');
+      }
       await writeUploadMeta(dir, { ...meta, complete: true });
     }
     return { kind: 'upload', uploadId };

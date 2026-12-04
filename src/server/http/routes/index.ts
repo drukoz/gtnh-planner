@@ -7,8 +7,13 @@ import { assetRoutes } from './assets.ts';
 import { authRoutes } from './auth.ts';
 import { layoutRoutes } from './layout.ts';
 import { packRoutes } from './pack.ts';
+import { packsRoutes } from './packs.ts';
 import { projectorRoutes } from './projector.ts';
 import { projectRoutes } from './projects.ts';
 import { worldRoutes } from './world.ts';
 
-export const ROUTE_MODULES: Array<(app: AppContext) => Route[]> = [authRoutes, packRoutes, projectRoutes, assetRoutes, worldRoutes, layoutRoutes, projectorRoutes];
+// `packsRoutes` is U1b's Packs API: uploads of a server folder or an NEI dump, the export jobs they start, and switching
+// packs. Appended last, as every plan appends its own module.
+export const ROUTE_MODULES: Array<(app: AppContext) => Route[]> = [
+  authRoutes, packRoutes, projectRoutes, assetRoutes, worldRoutes, layoutRoutes, projectorRoutes, packsRoutes,
+];

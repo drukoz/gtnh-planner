@@ -59,7 +59,7 @@ function sendError(req: IncomingMessage, res: ServerResponse, status: number, er
  */
 function authenticate(
   app: AppContext, req: IncomingMessage, route: Route, projectId: string | undefined,
-): Omit<RequestContext, 'me'> | null {
+): Omit<RequestContext, 'me' | 'ip'> | null {
   const token = bearerToken(req.headers.authorization);
   if (!app.config.requirePassword && token === null) return { authed: true };
   const authed = verifySession(app.config.sessionSecret, readCookie(req.headers.cookie, SESSION_COOKIE), Date.now());
@@ -83,7 +83,8 @@ async function handleApi(app: AppContext, routes: Route[], req: IncomingMessage,
       sendError(req, res, 401, 'auth', 'Log in first');
       return;
     }
-    const ctx: RequestContext = { me: displayName(req), ...access };
+    // The peer address of the socket, never a forwarded header: the pack upload routes ask whether this is this computer.
+    const ctx: RequestContext = { me: displayName(req), ip: req.socket.remoteAddress ?? '', ...access };
     await match.route.handler(req, res, match.params, ctx);
   } catch (err) {
     if (err instanceof HttpError) {

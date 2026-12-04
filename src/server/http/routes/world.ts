@@ -5,7 +5,6 @@
 // Every route needs the session cookie. Errors are `HttpError`s (ledger ruling D-R5): a `SourceError` keeps its
 // status, a `RangeError` is a 400, anything else goes to server.ts, which logs it and answers a generic 500.
 
-import { STATUS_CODES, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AppContext } from '../../app.ts';
 import { machineByMteId } from '../../pack/lookup.ts';
 import { emptyContext } from '../../planner/plan.ts';
@@ -14,7 +13,7 @@ import { emptyFacts, packFacts } from '../../world/facts.ts';
 import { createWorldService, isScanId, type WorldService } from '../../world/scan.ts';
 import { completeUpload, createUpload, isUploadId, SourceError, storeUploadFile } from '../../world/sources.ts';
 import { GT_MACHINE_BLOCK } from '../../world/tiles.ts';
-import { HttpError, readJson, sendJson, type Handler, type Route } from '../router.ts';
+import { clientGone, codeOf, declaredLength, HttpError, readJson, sendJson, type Handler, type Route } from '../router.ts';
 import type { CreateUploadResponse, PaletteName, StartScanResponse } from '../../../shared/types/api.ts';
 import type { BlockRef, Pack } from '../../../shared/types/pack.ts';
 import type { PlanContext } from '../../../shared/types/plan.ts';
@@ -25,13 +24,6 @@ import { UNKNOWN_BLOCK, type WorldSource } from '../../../shared/types/world.ts'
 const TILE_NUMBER_RE = /^-?\d{1,8}$/;
 const SURFACE_Y = 255;
 const TILE_CACHE_CONTROL = 'private, max-age=3600';
-
-const CODE_OF_STATUS: Readonly<Record<number, string>> = { 400: 'bad-request', 404: 'not-found', 409: 'conflict', 413: 'too-large' };
-
-/** The error code of an HTTP status: the table's, else its reason phrase as a slug ("Service Unavailable" → service-unavailable). */
-function codeOf(status: number): string {
-  return CODE_OF_STATUS[status] ?? (STATUS_CODES[status] ?? 'error').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-}
 
 /** `handler` with a `SourceError` answered with its status and a `RangeError` as a 400; other errors pass on. */
 function guarded(handler: Handler): Handler {
@@ -86,17 +78,6 @@ function blockName(pack: Pack, ref: BlockRef): string {
     return ref.mteId === undefined ? ref.id : machineByMteId(pack, ref.mteId)?.name ?? `Unknown machine #${ref.mteId}`;
   }
   return pack.items.get(`${ref.id}@${ref.meta}`)?.name ?? pack.items.get(`${ref.id}@0`)?.name ?? ref.id;
-}
-
-/** The `Content-Length` the client declared; null when it sent none (a chunked body). */
-function declaredLength(req: IncomingMessage): number | null {
-  const header = req.headers['content-length'];
-  return header === undefined ? null : Number(header);
-}
-
-/** The client hung up: there is nobody left to answer. */
-function clientGone(res: ServerResponse): boolean {
-  return res.destroyed || res.socket?.destroyed === true;
 }
 
 /**
