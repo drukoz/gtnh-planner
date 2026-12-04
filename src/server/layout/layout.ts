@@ -280,6 +280,8 @@ function handWork(line: LocalLine): { unwired: number; transformers: number } {
  * head that leaves more to finish by hand (`handWork`) than the west-end line is never kept. Of the others, the one with
  * the least loss (fewer units west on a tie) is kept when its `lineLoss` is at most (1 − `MIDDLE_HEAD_MIN_CUT`) of the
  * west-end line's, which must lose something; otherwise the line is the west-end one, exactly the line laid before RUK-121.
+ * That line is then laid once more with a step-down bank standing beside the machines it feeds (design D, on the head
+ * just chosen), kept on the same two terms: at least `MIDDLE_HEAD_MIN_CUT` less loss, and no more left to finish by hand.
  */
 function buildLocal(input: LocalInput): LocalLine {
   const west = buildLocalAt(input, 0);
@@ -293,6 +295,7 @@ function buildLocal(input: LocalInput): LocalLine {
   const westHand = handWork(west);
   let middle: LocalLine | null = null;
   let middleLoss = Infinity;
+  let middleUnits = 0;
   for (const westUnits of headSplits(input.units.filter((u) => u.manual === undefined).length)) {
     const line = buildLocalAt(input, westUnits);
     const hand = handWork(line);
@@ -301,9 +304,24 @@ function buildLocal(input: LocalInput): LocalLine {
     if (loss < middleLoss) {
       middle = line;
       middleLoss = loss;
+      middleUnits = westUnits;
     }
   }
-  return middle !== null && middleLoss <= (1 - MIDDLE_HEAD_MIN_CUT) * westLoss ? middle : west;
+  const withMiddle = middle !== null && middleLoss <= (1 - MIDDLE_HEAD_MIN_CUT) * westLoss;
+  const head = withMiddle ? middle! : west;
+  const headLoss = withMiddle ? middleLoss : westLoss;
+  // design D: the same line, its step-down bank standing beside the machines it feeds, kept on the same two terms the
+  // middle head is kept on — at least `MIDDLE_HEAD_MIN_CUT` less loss, and nothing more left to finish by hand
+  const beside = buildLocalAt(input, withMiddle ? middleUnits : 0, true);
+  const headHand = handWork(head);
+  const besideHand = handWork(beside);
+  if (process.env.LAYOUT_DEBUG !== undefined) {
+    console.log(`[D] headX=${head.placement.headX} headLoss=${lineLoss(head).toFixed(1)} besideLoss=${lineLoss(beside).toFixed(1)}`
+      + ` headHand=${JSON.stringify(headHand)} besideHand=${JSON.stringify(besideHand)}`
+      + ` keep=${besideHand.unwired <= headHand.unwired && besideHand.transformers <= headHand.transformers && lineLoss(beside) <= (1 - MIDDLE_HEAD_MIN_CUT) * headLoss}`);
+  }
+  return besideHand.unwired <= headHand.unwired && besideHand.transformers <= headHand.transformers
+    && lineLoss(beside) <= (1 - MIDDLE_HEAD_MIN_CUT) * headLoss ? beside : head;
 }
 
 /**
@@ -313,8 +331,9 @@ function buildLocal(input: LocalInput): LocalLine {
  * that already lost up to the hookup's allowance (spec §3.5 never overload a cable). The line's height counts the air
  * cells its multiblocks need kept empty as well as its blocks.
  * `westUnits` of the units stand west of a power head in the middle of the line (`placeUnits`); 0 stands the head at the west end.
+ * `beside` stands a step-down bank beside the machines it feeds (design D) in addition to the bank in the head.
  */
-function buildLocalAt(input: LocalInput, westUnits: number): LocalLine {
+function buildLocalAt(input: LocalInput, westUnits: number, beside = false): LocalLine {
   const { pack, plan, parts, mode, units, stages, network } = input;
   const placement = placeUnits(units, {
     headWidth: headWidthFor(stages), portSpacing: PORT_SPACING[mode], ...(stages === null ? {} : { supplyTier: stages.supplyTier }), westUnits,
@@ -325,6 +344,7 @@ function buildLocalAt(input: LocalInput, westUnits: number): LocalLine {
     pack, parts, placement, occupied: [...placement.blocks, ...modeResult.blocks], stages,
     fluids: modeResult.ownsFluids === true ? [] : fluidNets(pack, plan, placement), tailFluidY: modeResult.tailFluidY, groupTier: plan.tier,
     supplyLossVolts: stages === null ? 0 : hookupAllowanceVolts(stages.supplyTier),
+    banksBesideMachines: beside,
   });
   const blocks = attachCovers([...placement.blocks, ...modeResult.blocks, ...internal.blocks], [...modeResult.covers, ...internal.covers], modeResult.configs);
   // the line is as tall as its highest block or reserved air cell (a muffler facing up from a multiblock's top, a steam
