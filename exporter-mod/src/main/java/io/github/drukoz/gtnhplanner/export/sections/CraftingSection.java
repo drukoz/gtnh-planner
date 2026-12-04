@@ -43,6 +43,12 @@ public final class CraftingSection implements ExportSection {
         return "recipesCrafting";
     }
 
+    /** The export goes on without the crafting recipes, whose recipe classes one GregTech version may lack. */
+    @Override
+    public boolean optional() {
+        return true;
+    }
+
     @Override
     public void export(ExportContext ctx) throws Exception {
         // Forge's own private fields (not obfuscated, checked with javap); a missing one fails the export loudly

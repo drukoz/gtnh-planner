@@ -5,7 +5,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { CloneError, cloneServer } from '../../../src/server/export/clone.ts';
 import { configureClone } from '../../../src/server/export/configure.ts';
+import { APFS } from '../../helpers/apfs.ts';
 import { makeFakeServer, snapshot } from '../../helpers/fake-server.ts';
+
+/** The clone is an APFS clone (`cp -c`), so these tests only mean something where that exists. */
+const apfsIt = it.runIf(APFS);
 
 async function setup(levelName?: string) {
   const root = await mkdtemp(join(tmpdir(), 'gp-clone-'));
@@ -14,7 +18,7 @@ async function setup(levelName?: string) {
 }
 
 describe('cloneServer', () => {
-  it('clones the pack and never copies World, backups, logs or player files', async () => {
+  apfsIt('clones the pack and never copies World, backups, logs or player files', async () => {
     const { root, source, target } = await setup();
     const result = await cloneServer({ source, target, root });
     for (const kept of ['mods/gregtech-5.09.54.183.jar', 'config/GregTech/MachineStats.cfg', 'libraries/org/x.jar', 'falsepattern/lib.jar',
@@ -29,7 +33,7 @@ describe('cloneServer', () => {
     }
   });
 
-  it('leaves the source folder unchanged, also after configuring the clone', async () => {
+  apfsIt('leaves the source folder unchanged, also after configuring the clone', async () => {
     const { root, source, target } = await setup();
     const before = await snapshot(source);
     await cloneServer({ source, target, root });
@@ -39,13 +43,13 @@ describe('cloneServer', () => {
     expect(await snapshot(source)).toEqual(before);
   });
 
-  it('skips the live world named in server.properties', async () => {
+  apfsIt('skips the live world named in server.properties', async () => {
     const { root, source, target } = await setup('MyWorld');
     await cloneServer({ source, target, root });
     expect(existsSync(join(target, 'MyWorld'))).toBe(false);
   });
 
-  it('replaces a stale clone', async () => {
+  apfsIt('replaces a stale clone', async () => {
     const { root, source, target } = await setup();
     await mkdir(join(target, 'mods'), { recursive: true });
     await writeFile(join(target, 'mods', 'stale.jar'), 'old');
@@ -77,7 +81,7 @@ describe('cloneServer safety', () => {
     await expect(cloneServer({ source, target: join(root, '.local'), root })).rejects.toThrow(/must be inside \.local/);
   });
 
-  it('skips the world folder whatever the letter case of level-name', async () => {
+  apfsIt('skips the world folder whatever the letter case of level-name', async () => {
     const { root, source, target } = await setup('MyWorld');
     await writeFile(join(source, 'server.properties'), 'level-name=myworld\n');
     const result = await cloneServer({ source, target, root });
@@ -88,7 +92,7 @@ describe('cloneServer safety', () => {
 });
 
 describe('cloneServer and symbolic links', () => {
-  it('refuses a server folder whose config folder is a link outside it, removes the clone and changes nothing', async () => {
+  apfsIt('refuses a server folder whose config folder is a link outside it, removes the clone and changes nothing', async () => {
     const { root, source, target } = await setup();
     const shared = join(root, 'live-config');
     await rename(join(source, 'config'), shared);
@@ -103,7 +107,7 @@ describe('cloneServer and symbolic links', () => {
     expect({ source: await snapshot(source), shared: await snapshot(shared) }).toEqual(before);
   });
 
-  it('refuses a relative link that climbs out of the folder and a dangling link', async () => {
+  apfsIt('refuses a relative link that climbs out of the folder and a dangling link', async () => {
     const { root, source, target } = await setup();
     await mkdir(join(root, 'shared-libs'));
     await symlink('../../shared-libs', join(source, 'libraries', 'shared'));
@@ -115,7 +119,7 @@ describe('cloneServer and symbolic links', () => {
     expect(existsSync(target)).toBe(false);
   });
 
-  it('keeps links that stay inside the folder', async () => {
+  apfsIt('keeps links that stay inside the folder', async () => {
     const { root, source, target } = await setup();
     await symlink('gregtech-5.09.54.183.jar', join(source, 'mods', 'latest.jar'));
     await symlink('../../java9args.txt', join(source, 'config', 'GregTech', 'args.txt'));

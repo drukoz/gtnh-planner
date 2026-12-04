@@ -6,12 +6,14 @@
 // the one shown. A tile is read to a screen reader once, with the exact figure (`spoken`) and every qualifier of the cost sentence (`more`),
 // so the sentence itself is hidden from a screen reader beside the strip (fix round 1 of Task 7: I2, M2, M5).
 
-import { PSEUDO_IDS, TIER_NAMES } from '../../shared/gt/tiers.ts';
+import { TIER_NAMES } from '../../shared/gt/tiers.ts';
+import { isPseudoMachineId, type MachineId } from '../../shared/ids.ts';
 import { isFluidKey } from '../../shared/keys.ts';
 import { machineGroups } from '../../shared/plan/pools.ts';
 import { settingsHash } from '../../shared/project/settings-hash.ts';
 import type { Plan, PlanSettings } from '../../shared/types/plan.ts';
 import { formatDuration, formatNumber, formatRate } from '../format.ts';
+import { machineKeyOf } from '../state/machine-key.ts';
 import { horizonText, notCounted } from './plan-cost.ts';
 
 /** One tile of the strip. */
@@ -138,20 +140,21 @@ export function planDrawn(drawn: Map<string, Drawn>, settings: PlanSettings, pla
 
 /**
  * The machines the plan's steps run on, and how many of them are new (`count − owned`): a sharing pool's once, by its first step
- * (`machineGroups`), no hand step and no crafting table or furnace (`PSEUDO_IDS`); and in Make N, where the steps of one machine type share
- * that type's machines, each type once, by its first group — the build list's rule (bom.ts, `typesSeen`), whose new machines are those of
- * add-on 17's Compare card (compare.ts).
+ * (`machineGroups`), no hand step and no crafting table or furnace (`isPseudoMachineId`); and in Make N, where the steps of one machine type
+ * share that type's machines, each type once, by its first group — the build list's rule (bom.ts, `typesSeen`), whose new machines are those of
+ * add-on 17's Compare card (compare.ts). A machine type is a machine's `machineKeyOf` (M3b): the mteId two machines of another mod share
+ * (`NO_MTE_ID`) names no type, so a batch of a Macerator and a Compressor counts both, as the build list does.
  */
 export function machineCount(plan: Pick<Plan, 'steps' | 'makeN'>): { total: number; new: number } {
   const batch = plan.makeN !== undefined;
-  const typesSeen = new Set<number>();
+  const typesSeen = new Set<MachineId>();
   let total = 0;
   let added = 0;
   for (const group of machineGroups(plan.steps)) {
     const step = group[0]!;
-    const mteId = step.machine.mteId;
-    if (step.handCraft || PSEUDO_IDS.has(mteId) || (batch && typesSeen.has(mteId))) continue;
-    typesSeen.add(mteId);
+    const type = machineKeyOf(step.machine);
+    if (step.handCraft || isPseudoMachineId(type) || (batch && typesSeen.has(type))) continue;
+    typesSeen.add(type);
     total += step.count;
     added += Math.max(0, step.count - step.owned);
   }

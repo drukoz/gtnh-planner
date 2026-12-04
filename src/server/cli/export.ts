@@ -1,6 +1,7 @@
 // `npm run export -- [--server <folder>] [--pack-version <v>] [--jar <path>] [--java <path>] [--timeout-min <n>]
 // [--keep-clone] [--skip-sections <a,b>]`: exports the pack from an APFS clone of the server folder (never the folder
-// itself) into a new `data/export/<exportId>/` and makes it the active export once it passes validation.
+// itself) into a new `data/export/<exportId>/` and makes it the active export once it passes validation, which compares
+// it with the export that is active now.
 // Exit 0 activated; 1 the export or its validation failed (the previous export stays active); 2 bad arguments or
 // settings; 130 interrupted. Every path is resolved from the working directory, which is the repo root under npm.
 
@@ -16,7 +17,9 @@ import {
 } from '../export/configure.ts';
 import { EXPORT_TIMEOUT_MS, LockHeldError, acquireLock, assertPortFree, exportJvmArgs, runExport, type RunResult } from '../export/run.ts';
 import { exportFailureLines, validateExport } from '../export/validate.ts';
+import type { Pack } from '../../shared/types/pack.ts';
 import { MARKER_OK } from '../pack/format.ts';
+import { loadPack } from '../pack/load.ts';
 
 const USAGE = 'Usage: npm run export -- [--server <folder>] [--pack-version <v>] [--jar <path>] [--java <path>] '
   + '[--timeout-min <n>] [--keep-clone] [--skip-sections <a,b>]';
@@ -190,6 +193,25 @@ async function runFailure(r: RunResult, o: { exportDir: string; logFile: string;
   return new CliError(lines.join('\n'), o.interrupted || r.aborted ? INTERRUPTED : FAILED);
 }
 
+/**
+ * The export that is active now, loaded so the checks can compare the new one with it; null when none is active. One
+ * that cannot be loaded is ignored, with the reason printed: the new export is then judged on its own, not compared
+ * with numbers of a pack version.
+ */
+async function previousExport(): Promise<Pack | null> {
+  const cfg = loadConfig();   // reread, so an export activated elsewhere is the one compared with
+  const { activeExportId } = cfg;
+  if (activeExportId === null) return null;
+  try {
+    const pack = await loadPack(exportDirFor(cfg, activeExportId));
+    say(`The checks compare with the active export ${activeExportId}`);
+    return pack;
+  } catch (err) {
+    say(`The active export ${activeExportId} does not load (${err instanceof Error ? err.message : String(err)}); it is not compared with`);
+    return null;
+  }
+}
+
 /** Steps 3–10, with the lock held. Returns once the new export is active; throws for every other outcome. */
 async function exportAndActivate(opts: Options, cfg: AppConfig, serverFolder: string, signal: AbortSignal, onClone: (dir: string) => void): Promise<void> {
   const jar = await exporterJar(opts, signal);
@@ -220,7 +242,8 @@ async function exportAndActivate(opts: Options, cfg: AppConfig, serverFolder: st
   }
   say(`Exported in ${Math.round(result.durationMs / 1000)} s${result.killedAfterMarker ? ' (the copy did not exit by itself and was stopped)' : ''}`);
 
-  const report = await validateExport(exportDir);
+  const previous = await previousExport();   // the export that is active now, so the checks compare with it
+  const report = await validateExport(exportDir, { previous });
   const errors = report.issues.filter((i) => i.level === 'error').length;
   say(`Checks: ${errors} error${errors === 1 ? '' : 's'}, ${report.issues.length - errors} warning${report.issues.length - errors === 1 ? '' : 's'}`);
   for (const issue of report.issues) say(`${issue.level} ${issue.code}: ${issue.text}`);

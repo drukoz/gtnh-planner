@@ -440,6 +440,7 @@ function structureBlocks(pack: Pack, m: Machine): Array<{ key: StuffKey; hatch: 
   const [cx, cy, cz] = s.controller;
   const cells: Array<{ key: StuffKey; hatch: boolean }> = [];
   for (const { pos, block } of s.blocks) {
+    // an exported structure names its cells by GT tile id, and `load.ts` gives structures only to `gt:<n>` machines
     if ((pos[0] === cx && pos[1] === cy && pos[2] === cz) || block.mteId === legacyMteId(m.id) || NOTHING_TO_PLACE.has(block.id)) continue;
     const tile = block.mteId === undefined ? undefined : machineByMteId(pack, block.mteId);
     cells.push(tile === undefined
@@ -596,6 +597,7 @@ function laidRules(pack: Pack, m: Machine): LaidRules {
         kind: need.kind, cls: rule.classes?.[need.kind] ?? KIND_CLASS[need.kind], ...(need.chars === undefined ? {} : { chars: need.chars }), own: need.fluid !== undefined,
       })),
       exportedMuffler: (m.structure?.blocks ?? []).some((b) => {
+        // the exported structure names its cells by GT tile id, and `load.ts` gives structures only to `gt:<n>` machines
         const tile = b.block.mteId === undefined || b.block.mteId === legacyMteId(m.id) ? undefined : machineByMteId(pack, b.block.mteId);
         return tile?.kind === 'hatch' && simpleName(minimalHatch(pack, tile)) === KIND_CLASS.muffler;
       }),

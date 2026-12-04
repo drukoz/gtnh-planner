@@ -1,14 +1,20 @@
-// GT5-Unofficial exactly as shipped in GTNH 2.9.0-RC-1; ":dev" = MCP-named jar for compiling.
-// compileOnly: the pack provides GT at run time, nothing is bundled into our jar.
+// GT5-Unofficial ":dev" = MCP-named jar for compiling; compileOnly: the pack provides GT at run time, nothing is
+// bundled into our jar. The version is the GregTech API the sections are written against; build against another
+// release with `./gradlew assemble -PgtVersion=<v>` (the manifest then reports it as builtAgainstGt, and sections
+// whose API the running pack lacks are skipped at export time as API mismatches — see Exporter/ApiMismatch).
+def gtVersion = providers.gradleProperty('gtVersion').getOrElse('5.09.54.183')
 dependencies {
-    compileOnly("com.github.GTNewHorizons:GT5-Unofficial:5.09.54.183:dev")
+    compileOnly("com.github.GTNewHorizons:GT5-Unofficial:${gtVersion}:dev")
     // NotEnoughItems exactly as shipped in GTNH 2.9.0-RC-1 (mods.NotEnoughItems in data/export/*/manifest.json):
     // the client NEI dump (T-3) compiles against it and never bundles it.
     compileOnly("com.github.GTNewHorizons:NotEnoughItems:2.8.145-GTNH:dev")
     // Plan 3: casing icon parser. FML depends on the ASM tree API and the pack ships asm-tree 9.4, so nothing is bundled.
     compileOnly("org.ow2.asm:asm-tree:9.4")
+    // SectionOptionalityTest instantiates the sections, whose method signatures reference GregTech and Minecraft types.
+    testImplementation("com.github.GTNewHorizons:GT5-Unofficial:${gtVersion}:dev")
     testImplementation("org.ow2.asm:asm-tree:9.4")
     testImplementation("com.google.code.gson:gson:2.2.4")          // same Gson as Minecraft 1.7.10, for LayerRec JSON tests (Task 5)
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testImplementation("org.junit.platform:junit-platform-launcher:1.11.4")   // GameBootstrapListener
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
 }

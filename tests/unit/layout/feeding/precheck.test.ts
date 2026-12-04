@@ -13,6 +13,7 @@ import type { Pack } from '../../../../src/shared/types/pack.ts';
 import type { Plan, PlanFlow } from '../../../../src/shared/types/plan.ts';
 import { benchBesideMachine, chain2, feedPlan, layFeed, layLegacy, layUncapped, FEED_IDS } from '../../../helpers/feeding-fixtures.ts';
 import { IDS } from '../../../helpers/layout-fixtures.ts';
+import { lossLine } from '../../../helpers/power-loss.ts';
 import { machineByMteId } from '../../../../src/server/pack/lookup.ts';
 
 const brief = (f: { code: string; certainty: string; key?: string; machine: string }) => `${f.code} ${f.certainty} ${f.key ?? '-'} ${f.machine}`;
@@ -272,11 +273,16 @@ describe('precheckFeeding', () => {
   it('flags an interface touching two inventories', async () => {
     const { pack, plan } = chain2();
     const layout = await layFeed(pack, plan, 'ae2');
-    layout.blocks.push({ pos: [7, 65, 2], block: { id: 'minecraft:chest', meta: 0 }, role: 'chest', label: 'Chest', tail: { side: 'output', keys: [] } });
+    // a chest on top of the assembler's interface: the full block pushes into every inventory beside it, so a chest over
+    // the interface competes with the machine it was laid for (the cells are the ones the ae2 line really lays)
+    const iface = labelled(layout, 'ME Interface (Advanced Assembler)');
+    const above: Vec3 = [iface.pos[0], iface.pos[1] + 1, iface.pos[2]];
+    layout.blocks.push({ pos: above, block: { id: 'minecraft:chest', meta: 0 }, role: 'chest', label: 'Chest', tail: { side: 'output', keys: [] } });
+    const machine = labelled(layout, 'Advanced Assembler');
     const findings = precheckFeeding(readLine({ pack, plan, layout }), pack);
-    expect(findings.map(brief)).toEqual(['feed_leak risk - Advanced Assembler at 7 64 1']);
+    expect(findings.map(brief)).toEqual([`feed_leak risk - Advanced Assembler at ${machine.pos.join(' ')}`]);
     expect(findings[0]!.text).toBe(
-      "ME Interface (Advanced Assembler) at 7 64 2 pushes into 2 inventories (Chest at 7 65 2 and Advanced Assembler at 7 64 1): its pattern's items can reach the wrong one");
+      `ME Interface (Advanced Assembler) at ${iface.pos.join(' ')} pushes into 2 inventories (Chest at ${above.join(' ')} and Advanced Assembler at ${machine.pos.join(' ')}): its pattern's items can reach the wrong one`);
   });
 });
 
@@ -823,6 +829,21 @@ describe('precheckFeeding on the lines main lays now', () => {
     chest.feed = { chips: [extractorOf('t:c@0'), { kind: 'broadcaster', filter: whitelist('t:a@0') }] };
     expect(starved().map(brief)).toEqual([`feed_starved certain t:b@0 ${label}`]);
   });
+
+  it('finds no interface touching two machines on the standard AE2 lines, whose single blocks stand one column apart', async () => {
+    // T-16 W3: a single block fills the one row cell behind its port, so the interface of the next column stands behind
+    // the neighbour's machine, diagonally, and touches only its own (R12) — the rules find nothing on these lines
+    for (const n of [10, 20, 40]) {
+      const { pack, plan, layout } = await lossLine(n, 'ae2');
+      const m = readLine({ pack, plan, layout });
+      expect(precheckFeeding(m, pack).map(brief)).toEqual([]);
+      // every interface of the line targets the one machine in front of it, and no machine is fed by two interfaces
+      for (const net of m.networks.filter((x) => x.kind === 'ae2')) {
+        for (const i of net.interfaces) expect(i.targets, i.id).toHaveLength(1);
+        expect(net.interfaces.map((i) => i.targets[0]!.node)).toEqual([...new Set(net.interfaces.map((i) => i.targets[0]!.node))]);
+      }
+    }
+  });
 });
 
 describe('text helpers', () => {
@@ -842,4 +863,5 @@ describe('text helpers', () => {
     expect(listText(['A', 'B', 'C'])).toBe('A, B and C');
     expect([0, 1, 2, 9].map(slotWord)).toEqual(['0 input slots', '1 input slot', '2 input slots', '9 input slots']);
   });
+
 });

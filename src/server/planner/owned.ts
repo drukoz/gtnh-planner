@@ -16,7 +16,8 @@ import { PROGRAMMED_CIRCUIT_ID } from '../pack/recipes.ts';
  * (`settings.ownedManual`) `count` machines without a position. A machine's index in its type's list is the unit number
  * `PlanStep.reused.units` names; the entries are machine-options.ts's `OwnedUnit` (that is, `MachineWhere`) or null. The
  * pools are keyed by `MachineId` and ordered by `compareMachineId`; the owned counts arrive as numbers and are converted
- * as they enter.
+ * as they enter — the scan, "Machines we have" and "machines we do not reuse" all name a machine by its GT tile id, so a
+ * machine outside `gt` and `mc` is never one the group owns.
  */
 export function ownedPools(ctx: PlanContext, settings: PlanSettings): Map<MachineId, Array<MachineWhere | null>> {
   const pools = new Map<MachineId, Array<MachineWhere | null>>();

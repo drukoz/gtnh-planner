@@ -130,9 +130,10 @@ public final class NeiSlots {
     private NeiSlots() {}
 
     /**
-     * The slot rules: fluid stacks go to {@code fin}/{@code fout}; a filled output container's fluid goes to
-     * {@code fout} and its empty-container twin input (a filling recipe's bucket) drops out of {@code in}; the
-     * remaining stacks become item slots, an input's other permutations to {@code inAlt}.
+     * The slot rules: fluid stacks go to {@code fin}/{@code fout}; a filling recipe as NEI shows it (an
+     * empty-container input and a filled output container of that fluid) adds that fluid to {@code fin} -
+     * the machine fills the bucket - and the bucket is no item slot; the filled container stays a fluid
+     * output; the remaining stacks become item slots, an input's other permutations to {@code inAlt}.
      */
     public static RecipeSlots assemble(List<RawSlot> in, List<RawSlot> out, List<RawSlot> other) {
         RecipeSlots s = new RecipeSlots();
@@ -149,7 +150,15 @@ public final class NeiSlots {
                 s.fin.add(new FluidSlot(i.fluid, i.litres, i.chance));
                 continue;
             }
-            if (i.containerFluid != null && hasFluid(s.fout, i.containerFluid)) continue; // the filling's bucket
+            if (i.containerFluid != null) {
+                // a filling recipe as NEI shows it (bucket in, filled container out): the machine takes the
+                // fluid, so the output container's fluid is an input fluid and the bucket is not an ingredient
+                FluidSlot filled = findFluid(s.fout, i.containerFluid);
+                if (filled != null) {
+                    s.fin.add(new FluidSlot(filled.fluid, filled.litres * i.amount, filled.chance));
+                    continue;
+                }
+            }
             s.in.add(new ItemSlot(i.item, i.amount, i.chance));
             s.inAlt.add(altSlots(i.alts));
         }
@@ -166,11 +175,12 @@ public final class NeiSlots {
         return out.isEmpty() ? null : out;
     }
 
-    private static boolean hasFluid(List<FluidSlot> slots, String fluid) {
+    /** The first fluid slot of this fluid, or null. */
+    private static FluidSlot findFluid(List<FluidSlot> slots, String fluid) {
         for (FluidSlot f : slots) {
-            if (f.fluid.equals(fluid)) return true;
+            if (f.fluid.equals(fluid)) return f;
         }
-        return false;
+        return null;
     }
 
     /**

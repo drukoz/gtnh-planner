@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import io.github.drukoz.gtnhplanner.export.nei.NeiSlots.RawSlot;
+import io.github.drukoz.gtnhplanner.export.testsupport.GameBootstrap;
 
 /** The slot rules on fake stacks: fluid display items, filled and empty containers, permutations. */
 class NeiSlotsTest {
@@ -56,24 +57,25 @@ class NeiSlotsTest {
     /** A filled container item of the registry (it carries its fluid through the registry, not the item). */
     private static final class LavaBucket extends Item {}
 
+    // the Forge container registry matches its containers' items by identity: register and test the same instances
+    private static final Item BUCKET = new Bucket();
+    private static final Item LAVA_BUCKET = new LavaBucket();
+
     /** The real GT fluid display class name; GtReflect-free fluid detection reads its damage and NBT. */
     private static final class PlainItem extends Item {}
 
     @BeforeAll
-    static void registerFluids() throws Exception {
+    static void registerFluids() {
         // Forge's fluid registry reads Blocks.water in its static initialiser, and its container registry
-        // Items.bucket: headless tests fill the game registries with the game's own bootstrap
-        // (net.minecraft.init.Bootstrap.initialize, still SRG-named in mcp_stable-12)
-        Class<?> bootstrap = Class.forName("net.minecraft.init.Bootstrap");
-        java.lang.reflect.Method initialize = bootstrap.getDeclaredMethod("func_151353_a");
-        initialize.setAccessible(true);
-        initialize.invoke(null);
+        // Items.bucket; the game's own bootstrap must have filled the registries first (see GameBootstrap;
+        // the LauncherSessionListener runs it when the test JVM opens, this call is the safety net)
+        GameBootstrap.init();
         FluidRegistry.registerFluid(TEST_LAVA);
         FluidRegistry.registerFluid(new Fluid("testgtfluid"));
         FluidContainerRegistry.registerFluidContainer(
             new FluidStack(TEST_LAVA, 1000),
-            new ItemStack(new LavaBucket(), 1, 0),
-            new ItemStack(new Bucket(), 1, 0));
+            new ItemStack(LAVA_BUCKET, 1, 0),
+            new ItemStack(BUCKET, 1, 0));
     }
 
     @Test
@@ -97,17 +99,17 @@ class NeiSlotsTest {
 
     @Test
     void readsTheFluidOfARegisteredFilledContainer() {
-        NeiSlots.FluidRef fluid = NeiSlots.fluidOf(new ItemStack(new LavaBucket(), 1, 0));
+        NeiSlots.FluidRef fluid = NeiSlots.fluidOf(new ItemStack(LAVA_BUCKET, 1, 0));
         assertEquals("testlava", fluid.name);
         assertEquals(1.0, fluid.litres, 1e-9);
-        assertNull(NeiSlots.fluidOf(new ItemStack(new Bucket(), 1, 0)));
+        assertNull(NeiSlots.fluidOf(new ItemStack(BUCKET, 1, 0)));
     }
 
     @Test
     void anEmptyContainerKnowsTheFluidItFillsWith() {
-        assertEquals("testlava", NeiSlots.containerFluidOf(new ItemStack(new Bucket(), 1, 0)));
+        assertEquals("testlava", NeiSlots.containerFluidOf(new ItemStack(BUCKET, 1, 0)));
         assertNull(NeiSlots.containerFluidOf(new ItemStack(new PlainItem(), 1, 0)));
-        assertNull(NeiSlots.containerFluidOf(new ItemStack(new LavaBucket(), 1, 0)));
+        assertNull(NeiSlots.containerFluidOf(new ItemStack(LAVA_BUCKET, 1, 0)));
     }
 
     @Test

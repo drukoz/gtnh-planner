@@ -22,6 +22,12 @@ public final class AssemblyLineSection implements ExportSection {
         return "recipesAssemblyLine";
     }
 
+    /** The export goes on without the assembly-line recipes, which one GregTech version may shape differently. */
+    @Override
+    public boolean optional() {
+        return true;
+    }
+
     @Override
     public void export(ExportContext ctx) throws IOException {
         ItemTable items = ctx.items();

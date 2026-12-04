@@ -32,6 +32,11 @@ describe('the landing page', () => {
     expect(html.toLowerCase()).not.toContain('password');
   });
 
+  it('names no pack version, which the public page cannot know; the settings panel shows the active export', () => {
+    expect(html).not.toContain('2.9');
+    expect(html).toContain('Made for GregTech: New Horizons on Minecraft 1.7.10.');
+  });
+
   it('asks the server for nothing and draws no game texture', () => {
     for (const needle of ["from '../api/", "from '../assets/", 'fetch(', 'EventSource', 'ItemIcon', 'apiGet', 'apiPost']) {
       expect(source, needle).not.toContain(needle);

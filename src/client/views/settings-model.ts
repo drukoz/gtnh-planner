@@ -552,3 +552,14 @@ export function hasCropTable(info: PackInfo | null): boolean | null {
   const crops = info.manifest?.counts?.crops;
   return crops !== undefined && crops > 0;
 }
+
+/**
+ * The active export in words, so the panel names the GTNH version the planner runs on: `Pack 2.9.0-RC-1 · GregTech
+ * 5.09.54.183`. An export whose pack version the exporter never learned (`unknown`) is named by GregTech alone. Null
+ * while the pack is not loaded.
+ */
+export function packLine(info: PackInfo | null): string | null {
+  const manifest = info?.manifest;
+  if (manifest === undefined || manifest === null) return null;
+  return manifest.packVersion === 'unknown' ? `GregTech ${manifest.gtVersion}` : `Pack ${manifest.packVersion} · GregTech ${manifest.gtVersion}`;
+}

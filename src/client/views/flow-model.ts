@@ -14,13 +14,15 @@
 import { cardBodyTop, cardGeometry, tileCentre, STUB_HEAD, STUB_HEIGHT, STUB_WIDTH, type CardShape } from './card-model.ts';
 import type { ElkExtendedEdge, ElkNode, ElkPort } from 'elkjs/lib/elk-api.js';
 import { isFluidKey, type StuffKey } from '../../shared/keys.ts';
-import { PSEUDO_IDS, PSEUDO_MACHINES, TIER_NAMES, V } from '../../shared/gt/tiers.ts';
+import { TIER_NAMES, V } from '../../shared/gt/tiers.ts';
+import { GT_NS, isPseudoMachineId, localOf, MC_MACHINES, MC_NS, nsOf } from '../../shared/ids.ts';
 import { joinNames } from '../../shared/layout/format.ts';
 import { indexPlan, issueText, type PlanIndex, type PlanIssue, type PlanIssueCode } from '../../shared/plan/balance.ts';
 import { settingsHash } from '../../shared/project/settings-hash.ts';
 import type { Product } from '../../shared/types/pack.ts';
 import { FREE_KEYS, type LeafClass, type Plan, type PlanFlow, type PlanSettings, type PlanStep, type PlanWarning } from '../../shared/types/plan.ts';
 import { formatDuration, formatNumber, formatPercent, formatRate } from '../format.ts';
+import { isUnknownMachineKey, machineKeyOf } from '../state/machine-key.ts';
 import { toggleList } from './settings-model.ts';
 
 export { formatNumber, formatRate };
@@ -74,7 +76,8 @@ export interface FlowNode {
 
 /**
  * A step box's machine readout (Phase 2 spec §7): what the head draws in place of `lines[0]`, which stays as its words. The machine's icon
- * (`gregtech:gt.blockmachines@<mteId>`, the crafting table's or the furnace's for a pseudo machine, none by hand); its voltage tier (none by
+ * (`gregtech:gt.blockmachines@<mteId>` for a GT machine, the crafting table's or the furnace's for a pseudo machine, `<machineId>@0` for a
+ * machine of another mod, none by hand); its voltage tier (none by
  * hand or on a pseudo machine, plan ruling pseudo-tier-chip); its machines, "×5" or "×1 shared" for a pool's (none by hand, so `count` is
  * null for a hand step only); its power (none by hand or at 0 EU/t); how busy, between 0 and 1, in the box's words, and from 90 % `high`;
  * its amperage, "4A", when the machine takes more than 1 A, else null.
@@ -220,6 +223,12 @@ export const HAND_WORDS = 'by hand';
 const HIGH_BUSY = 0.9;
 /** The block every GT machine item belongs to: its meta is the machine's MTE id (the server's resolver, `assets/resolve.ts`). */
 const GT_MACHINE_BLOCK = 'gregtech:gt.blockmachines';
+/** The items of the two pseudo machines that have one, by their machine ids (the keys `PSEUDO_MACHINE_ENTRIES` gives them,
+ *  server/pack/machines.ts:41-44, which a unit test compares these with); `mc:hand` has no item at all. */
+const PSEUDO_MACHINE_ICONS: Readonly<Record<string, StuffKey>> = Object.freeze({
+  [MC_MACHINES.CRAFTING_TABLE]: 'minecraft:crafting_table@0',
+  [MC_MACHINES.FURNACE]: 'minecraft:furnace@0',
+});
 /** Room around the boxes of an open supporting line; its title sits in the top band. */
 const GROUP_PADDING = '[top=36,left=12,bottom=12,right=12]';
 /** The left-over band (RUK-740): from the bottom of the rest of the diagram to its first arrow lane; between two lanes. */
@@ -275,15 +284,20 @@ export function tierSlug(t: number): string {
 }
 
 /**
- * The item a machine is drawn as (Phase 2 spec §7.2): a GT machine's item, whose meta is its MTE id; the crafting table's and the vanilla
- * furnace's for those pseudo machines, the keys the server gives them (`PSEUDO_MACHINE_ENTRIES`, server/pack/machines.ts: a unit test
- * compares them); none by hand.
+ * The item a machine is drawn as (Phase 2 spec §7.2, M3b): a GT machine's item, whose meta is its MTE id; the crafting
+ * table's and the vanilla furnace's for those pseudo machines, the keys the server gives them (`PSEUDO_MACHINE_ENTRIES`,
+ * server/pack/machines.ts: a unit test compares them); a machine of another mod the item of its own machine id
+ * (`<machineId>@0`, the key the pack's `Machine.itemKey` and the build list use), whose texture the asset lookup returns
+ * when the pack has one and whose plain-colour placeholder `ItemIcon` draws when it does not; none by hand, for the
+ * by-hand pseudo machine, and for a machine the plan names by nothing.
  */
 export function machineIconKey(machine: PlanStep['machine'], handCraft: boolean): StuffKey | null {
   if (handCraft) return null;
-  if (machine.mteId === PSEUDO_MACHINES.CRAFTING_TABLE) return 'minecraft:crafting_table@0';
-  if (machine.mteId === PSEUDO_MACHINES.FURNACE) return 'minecraft:furnace@0';
-  return Number.isSafeInteger(machine.mteId) && machine.mteId >= 0 ? `${GT_MACHINE_BLOCK}@${machine.mteId}` : null;
+  const id = machineKeyOf(machine);
+  const ns = nsOf(id);
+  if (ns === GT_NS) return `${GT_MACHINE_BLOCK}@${localOf(id)}`;
+  if (ns === MC_NS) return PSEUDO_MACHINE_ICONS[id] ?? null;
+  return isUnknownMachineKey(id) ? null : `${id}@0`;
 }
 
 /**
@@ -294,7 +308,8 @@ export function machineIconKey(machine: PlanStep['machine'], handCraft: boolean)
  */
 export function machineReadout(step: PlanStep): MachineReadout {
   const hand = step.handCraft;
-  const voltage = !hand && !PSEUDO_IDS.has(step.machine.mteId);
+  // only the pseudo machines have no voltage tier to chip (`mc:*`, not a mteId: a machine of another mod carries the placeholder).
+  const voltage = !hand && !isPseudoMachineId(machineKeyOf(step.machine));
   return {
     iconKey: machineIconKey(step.machine, hand),
     tier: voltage ? { name: tierText(step.machine.tier), slug: tierSlug(step.machine.tier) } : null,
@@ -1640,7 +1655,7 @@ export interface OcChip { text: string; tone: 'now' | 'note' }
  * they have no tier chip: plan ruling pseudo-tier-chip).
  */
 export function ocChips(step: PlanStep): OcChip[] {
-  if (step.handCraft || PSEUDO_IDS.has(step.machine.mteId)) return [];
+  if (step.handCraft || isPseudoMachineId(machineKeyOf(step.machine))) return [];
   const tier = tierText(step.machine.tier);
   const n = step.overclocks;
   if (!(n > 0)) return [{ text: `No overclock at ${tier}`, tone: 'now' }];

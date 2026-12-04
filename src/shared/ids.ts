@@ -89,6 +89,19 @@ export function legacyMteId(id: MachineId): number {
   throw new Error(`no legacy mteId for ${id}, only gt:<n> and the three pseudo machines have one`);
 }
 
+/** The `mteId` of a machine with no GregTech tile id at all: any id outside `gt` and the three pseudo machines
+ *  (`mteIdOr`). A payload keeps an `mteId` for every machine, so it carries this number beside its `machineId`. */
+export const NO_MTE_ID = -1000;
+
+/** `legacyMteId(id)` for `gt:<n>` and the three pseudo machines, `NO_MTE_ID` for every other id. Never throws. */
+export function mteIdOr(id: MachineId): number {
+  try {
+    return legacyMteId(id);
+  } catch {
+    return NO_MTE_ID;
+  }
+}
+
 /** The inverse, for data saved before Phase 1 and for GT tile ids read from a world. */
 export function machineIdOfLegacy(mteId: number): MachineId {
   if (!Number.isSafeInteger(mteId)) throw new RangeError(`a legacy mteId is an integer, got ${mteId}`);
@@ -97,6 +110,16 @@ export function machineIdOfLegacy(mteId: number): MachineId {
   if (mteId === -2) return MC_MACHINES.FURNACE;
   if (mteId === -1) return MC_MACHINES.CRAFTING_TABLE;
   throw new RangeError(`no machine for legacy mteId ${mteId}, expected -3, -2, -1 or a non-negative integer`);
+}
+
+/**
+ * The machine a payload names (a plan step's `machine`, one of `PlanStep.reused.others`, a `BomMachine`): its
+ * `machineId`, which every planner fills from this change on, and for a plan saved before that `machineIdOfLegacy(mteId)`.
+ * A payload machine with `NO_MTE_ID` and no `machineId` names nothing — a plan saved before `machineId` never named a
+ * machine outside `gt` and `mc` — so this throws only on data that was never a plan.
+ */
+export function machineIdOf(machine: { mteId: number; machineId?: MachineId }): MachineId {
+  return machine.machineId ?? machineIdOfLegacy(machine.mteId);
 }
 
 /** The namespace rank: 'mc' 0, 'gt' 1, anything else 2. */
