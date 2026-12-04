@@ -14,6 +14,10 @@
 // lines, and adds one warning for its section (`SECTION_FILES`). The crop table's inline items join `pack.items` after
 // every item line, as crop items that no wildcard, ore name, circuit stand-in or recipe of the export ever sees
 // (crops.ts).
+//
+// `loadPack` reads a pack of a whole directory: an export, plus the NEI recipe dump of `<dir>/nei/` merged into it, and
+// a directory whose manifest is `NEI_DUMP_FORMAT` as a pack of its own (nei.ts, architecture §6.3 entry 56). An export
+// without `nei/` loads exactly as before: same items, same recipe ids, same machines, and no NEI warning.
 
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -27,12 +31,14 @@ import type { Fluid, Item, Pack, PackManifest, RecipeMapInfo } from '../../share
 import { cropTable } from './crops.ts';
 import {
   EXPORT_FILES, EXPORT_FORMAT, EXPORT_FORMAT_V1, OPTIONAL_EXPORT_FILES, SECTION_FILES,
-  type ExportFileKey, type ExportLineTypes, type ItemLine, type ManifestFile, type RecipeMapLine,
+  type ExportFileKey, type ExportLineTypes, type FluidLine, type ItemLine, type ManifestFile, type RecipeMapLine,
 } from './format.ts';
 import { buildIndices, buildMachinesByMap, deriveFurnaceRecipes } from './indices.ts';
 import { PSEUDO_MACHINE_ENTRIES, toMachine, toStructure } from './machines.ts';
 import { aliasesOf, normalizeMapId } from './map-aliases.ts';
 import { buildMaterials } from './materials.ts';
+import { buildNeiPack, isNeiDumpDir, mergeNeiDump } from './nei.ts';
+import { NEI_SUBDIR } from './nei-format.ts';
 import { nbtHash } from './recipe-id.ts';
 import { benchVariants } from './bench-tools.ts';
 import { assemblyLineRecipe, craftingRecipe, furnaceEntry, furnaceRecipe, gtRecipe, RecipeCollector, type FurnaceEntry } from './recipes.ts';
@@ -85,15 +91,15 @@ export interface LoadContext {
   readonly standIns?: ReadonlyMap<ItemKey, readonly ItemKey[]>;
 }
 
-function messageOf(err: unknown): string {
+export function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isMissing(err: unknown): boolean {
+export function isMissing(err: unknown): boolean {
   return isPlainObject(err) && err.code === 'ENOENT';
 }
 
@@ -363,6 +369,7 @@ function toPackManifest(m: ManifestFile): PackManifest {
     counts: Object.fromEntries(Object.entries(m.counts).filter((e): e is [string, number] => e[1] !== undefined)),
     nameFailures: m.nameFailures, nameFailureSamples: m.nameFailureSamples, sectionMillis: m.sectionMillis,
     failedSections: m.failedSections, skippedSections: m.skippedSections, warnings: m.warnings,
+    builtAgainstGt: m.builtAgainstGt,
   };
 }
 
@@ -400,7 +407,8 @@ async function eachLine<K extends ExportFileKey>(src: ExportSource, file: K, fn:
   }
 }
 
-function toItem(line: ItemLine, key: ItemKey): Item {
+/** An item line with its key (shared with the NEI dump loader, nei.ts). */
+export function toItem(line: ItemLine, key: ItemKey): Item {
   const item: Item = { key, id: line.id, meta: line.m, name: line.dn || line.un || key, oreDict: line.od ? [...line.od] : [] };
   if (line.nbt) item.nbt = line.nbt;
   if (line.gtPrefix && line.gtMat) item.gt = { prefix: line.gtPrefix, material: line.gtMat, amount: line.gtAmt ?? GT_M };
@@ -409,6 +417,14 @@ function toItem(line: ItemLine, key: ItemKey): Item {
     item.electric = { maxCharge, tier, canProvideEnergy };
   }
   return item;
+}
+
+/** A fluid line (shared with the NEI dump loader, nei.ts); the caller has checked its `id`. */
+export function toFluid(line: FluidLine): Fluid {
+  return {
+    key: fluidKey(line.id), id: line.id, name: line.dn || line.un || line.id, temperature: line.temp,
+    gas: line.gas === true, molten: line.id.startsWith('molten.'),
+  };
 }
 
 async function readItems({ src, pack, ctx }: LoadState): Promise<void> {
@@ -428,9 +444,7 @@ async function readFluids({ src, pack, ctx }: LoadState): Promise<void> {
       ctx.warn(`${EXPORT_FILES.fluids}:${n}: duplicate fluid ${key} ignored, the first line wins`);
       return;
     }
-    pack.fluids.set(key, {
-      key, id: line.id, name: line.dn || line.un || line.id, temperature: line.temp, gas: line.gas === true, molten: line.id.startsWith('molten.'),
-    });
+    pack.fluids.set(key, toFluid(line));
   });
 }
 
@@ -680,7 +694,19 @@ export async function buildPack(src: ExportSource): Promise<Pack> {
   return state.pack;
 }
 
-/** Loads the export in `exportDir` (architecture §6.2). Throws `ExportFormatError` for a broken export. */
-export async function loadPack(exportDir: string): Promise<Pack> {
-  return buildPack(await dirSource(exportDir));
+/**
+ * Loads the pack in `dir` (architecture §6.2, §6.3 entry 56):
+ * - a directory whose `manifest.json` has `NEI_DUMP_FORMAT` is an NEI recipe dump and becomes a pack of its own
+ *   (`buildNeiPack`, nei.ts);
+ * - else the export in `dir`, and when `<dir>/nei/` holds a dump (`NEI_SUBDIR`, read after the export's own files) its
+ *   recipes, processes and machines are merged into it (`mergeNeiDump`, nei.ts).
+ *
+ * Throws `ExportFormatError` for a broken export or dump.
+ */
+export async function loadPack(dir: string): Promise<Pack> {
+  if (await isNeiDumpDir(dir)) return buildNeiPack(dir);
+  const pack = await buildPack(await dirSource(dir));
+  const neiDir = join(dir, NEI_SUBDIR);
+  if (await isNeiDumpDir(neiDir)) await mergeNeiDump(pack, neiDir);
+  return pack;
 }

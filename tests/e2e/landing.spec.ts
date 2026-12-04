@@ -14,8 +14,8 @@ test('the landing page asks for no password and no request, and its way in and t
   await page.waitForLoadState('networkidle');
   await expect(page).toHaveURL(/\/$/);                                                  // nothing sent it to the login form
   expect(asked).toEqual([]);
-  // the header: the logo is the link home, and the pages are still Projects and World
-  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link')).toHaveText(['Projects', 'World']);
+  // the header: the logo is the link home, and the pages are Projects, World and Packs
+  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link')).toHaveText(['Projects', 'World', 'Packs']);
   await expect(page.getByRole('link', { name: 'GTNH Line Planner' })).toHaveAttribute('href', '/');
 
   await login(page); await setName(page, 'Ann');                                       // so no name prompt covers the list
@@ -66,11 +66,11 @@ test('the keyboard goes from the logo through the pages and the Theme button to 
   await page.goto('/');
   await expect(page.getByRole('heading', TITLE)).toBeVisible();
   const reached: string[] = [];
-  for (let tabs = 0; tabs < 5; tabs++) {
+  for (let tabs = 0; tabs < 6; tabs++) {
     await page.keyboard.press('Tab');
     reached.push(await page.evaluate(() => (document.activeElement?.textContent ?? '').trim()));
   }
-  expect(reached).toEqual(['GTNH Line Planner', 'Projects', 'World', 'Theme: Auto', 'Open the planner']);
+  expect(reached).toEqual(['GTNH Line Planner', 'Projects', 'World', 'Packs', 'Theme: Auto', 'Open the planner']);
   const way = page.getByRole('link', { name: 'Open the planner' });
   await expect(way).toBeFocused();
   expect(await way.evaluate((el) => { const s = getComputedStyle(el); return { color: s.outlineColor, width: s.outlineWidth }; }))

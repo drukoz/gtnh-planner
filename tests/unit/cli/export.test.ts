@@ -10,7 +10,7 @@ import { makeFakeServer, snapshot } from '../../helpers/fake-server.ts';
 import { runCli } from '../../helpers/run-cli.ts';
 import { sampleExportSpec } from '../../helpers/sample-export.ts';
 
-async function setup(opts: { previous?: string; fillerMaps?: number } = {}) {
+async function setup(opts: { previous?: string; writePrevious?: boolean; fillerMaps?: number } = {}) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'gp-export-cli-')));   // the CLI resolves paths from its real cwd
   const server = await makeFakeServer(join(root, 'GT_New_Horizons_2.9.0-RC-1_Server_Java_17-26'));
   const fixture = await makeExport(join(root, 'fixture'), { ...sampleExportSpec(), fillerMaps: opts.fillerMaps ?? 140, marker: null });
@@ -18,6 +18,8 @@ async function setup(opts: { previous?: string; fillerMaps?: number } = {}) {
   const jar = join(root, 'gtnhplannerexport-0.1.0.jar');
   await writeFile(jar, 'jar');
   if (opts.previous) {
+    // the active export the checks compare with, unless the test wants one that does not load (writePrevious: false)
+    if (opts.writePrevious !== false) await makeExport(join(root, 'data', 'export', opts.previous), { ...sampleExportSpec(), fillerMaps: 140 });
     await mkdir(join(root, 'data'), { recursive: true });
     await writeFile(join(root, 'data', 'config.json'), JSON.stringify({ dataDir: 'data', serverFolder: server, activeExportId: opts.previous }));
   }
@@ -61,12 +63,24 @@ describe('npm run export', () => {
     expect((await config()).activeExportId).toBe('previous');
   });
 
-  it('keeps the previous active export when validation fails', async () => {
+  it('keeps the previous active export when validation fails against it', async () => {
+    // the active export has 151 recipe maps, the new one 11: less than half of them, so the checks refuse it
     const { run, config } = await setup({ previous: 'previous', fillerMaps: 0 });
     const r = await run('ok');
     expect(r.code).toBe(1);
-    expect(r.stdout + r.stderr).toContain('few-maps');
+    expect(r.stdout).toContain('The checks compare with the active export previous');
+    expect(r.stdout + r.stderr).toContain('error few-maps: the export has 11 maps, the active export has 151');
     expect((await config()).activeExportId).toBe('previous');
+  });
+
+  it('notes an active export that does not load and judges the new one on its own', async () => {
+    const { root, run, config } = await setup({ previous: 'previous', writePrevious: false });
+    const r = await run('ok');
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('The active export previous does not load');
+    expect(r.stdout).toContain('it is not compared with');
+    expect(existsSync(join(root, 'data', 'export', 'previous'))).toBe(false);
+    expect((await config()).activeExportId).toMatch(/^2\.9\.0-RC-1_\d{8}-\d{6}$/);
   });
 
   it('stops the export copy and cleans up when the terminal closes (SIGHUP)', async () => {

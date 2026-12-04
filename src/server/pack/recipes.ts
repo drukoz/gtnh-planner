@@ -4,6 +4,9 @@
 //
 // Item indices go through `LoadContext.items`, which throws for an index the export does not have; `buildPack` turns
 // whatever a converter throws into an `ExportFormatError` with the file and line.
+//
+// `ingredients`, `itemOptions`, `fluidOptions`, `itemProducts` and `products` are shared with the NEI recipe loader
+// (nei.ts), so a dump's recipes take their items, alternatives, chances and fluids exactly as a GT line does.
 
 import { fluidKey, parseItemKey, type ItemKey, type StuffKey } from '../../shared/keys.ts';
 import { TGS_MODE_ORDER, type TgsMode } from '../../shared/types/farm.ts';
@@ -66,7 +69,7 @@ export function firstKeyAt(items: ItemRefs, i: number): ItemKey {
  * The non-null `slots` as ingredients numbered `firstSlot + position`: the slot's own options plus those of its
  * alternatives `alts[position]`, without duplicates; consumption and chance come from the slot itself.
  */
-function ingredients<S extends Slot>(
+export function ingredients<S extends Slot>(
   slots: ReadonlyArray<S | null>, alts: ReadonlyArray<ReadonlyArray<S | null> | null> | undefined,
   firstSlot: number, optionsOf: (s: S) => Option[],
 ): Ingredient[] {
@@ -84,25 +87,25 @@ function ingredients<S extends Slot>(
  * Item options of a slot: every variant of a wildcard; a not-consumed item (amount 0) still needs one. With `standIns`
  * (GT and assembly-line slots), a GTNH circuit stand-in also brings every item it stands for (stand-ins.ts).
  */
-function itemOptions(items: ItemRefs, standIns?: ReadonlyMap<ItemKey, readonly ItemKey[]>): (s: readonly [number, number, number?]) => Option[] {
+export function itemOptions(items: ItemRefs, standIns?: ReadonlyMap<ItemKey, readonly ItemKey[]>): (s: readonly [number, number, number?]) => Option[] {
   return ([i, amount]) => {
     const options = items.optionsAt(i).map((key) => ({ key, amount: Math.max(amount, 1) }));
     return standIns === undefined ? options : withStandIns(options, standIns);
   };
 }
 
-function fluidOptions([name, litres]: readonly [string, number, number?]): Option[] {
+export function fluidOptions([name, litres]: readonly [string, number, number?]): Option[] {
   return [{ key: fluidKey(name), amount: litres }];
 }
 
 /** The non-null slots with an amount above 0, in order. */
-function products<S extends Slot>(slots: ReadonlyArray<S | null>, keyOf: (s: S) => StuffKey): Product[] {
+export function products<S extends Slot>(slots: ReadonlyArray<S | null>, keyOf: (s: S) => StuffKey): Product[] {
   const result: Product[] = [];
   for (const s of slots) if (s !== null && s[1] > 0) result.push({ key: keyOf(s), amount: s[1], chance: chanceOf(s[2]) });
   return result;
 }
 
-function itemProducts(slots: readonly ItemSlot[], items: ItemRefs): Product[] {
+export function itemProducts(slots: readonly ItemSlot[], items: ItemRefs): Product[] {
   return products(slots, ([i]) => firstKeyAt(items, i));
 }
 
