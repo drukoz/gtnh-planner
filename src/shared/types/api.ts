@@ -103,3 +103,28 @@ export interface CompareMode {
 export interface CompareResult { rev: number; current: PlanObjective; modes: CompareMode[] }
 /** SSE `compare` (§8): the modes still planning in this revision's compare are done; fetch it again. */
 export interface CompareEvent { rev: number }
+
+// --- packs: what the server holds and how a pack is uploaded (multi-mod phase 2, the NEI recipes; architecture §7, §11.56) ---
+
+/** Export job states: 0 queued, 1 uploading, 2 cloning, 3 exporting, 4 checking, 5 extracting textures, 6 done, 7 failed, 8 cancelled. */
+export const EXPORT_JOB_STATE = { QUEUED: 0, UPLOADING: 1, CLONING: 2, EXPORTING: 3, CHECKING: 4, TEXTURES: 5, DONE: 6, FAILED: 7, CANCELLED: 8 } as const;
+export type ExportJobState = (typeof EXPORT_JOB_STATE)[keyof typeof EXPORT_JOB_STATE];
+/** What an upload holds: 0 a GTNH server folder (exported, then activated), 1 an NEI dump merged into the active export, 2 an NEI dump as a pack of its own. */
+export const PACK_UPLOAD_KIND = { SERVER: 0, NEI_MERGE: 1, NEI_STANDALONE: 2 } as const;
+export type PackUploadKind = (typeof PACK_UPLOAD_KIND)[keyof typeof PACK_UPLOAD_KIND];
+/**
+ * One pack the server holds: its export, whether the planner runs on it (`active`), and what an NEI dump adds to it
+ * (`nei`, null when it has none). `standalone` is a pack that is an NEI dump of its own, made from no server folder.
+ */
+export interface PackSummary { exportId: string; active: boolean; packVersion: string; gtVersion: string; exportedAt: string; mods: number; recipes: number; nei: { dumpId: string; handlers: number; recipes: number } | null; standalone: boolean }
+/** Every pack the server holds, newest first, and whether this visitor may upload one. */
+export interface PacksResponse { packs: PackSummary[]; canUpload: boolean }
+/** What an upload will hold; the body that starts an upload. */
+export interface CreatePackUploadRequest { kind: PackUploadKind }
+/** The id the upload's bytes are sent against, and the job that works them into a pack. */
+export interface CreatePackUploadResponse { uploadId: string }
+/**
+ * One export job as it runs: its state, the lines it logged (`log`, oldest first, at most the last 200), the pack it
+ * made (`exportId`, null until it is done), and what the export or dump reported (`issues`).
+ */
+export interface ExportJobStatus { jobId: string; kind: PackUploadKind; state: ExportJobState; startedAt: string; log: string[] /* last 200 lines */; exportId: string | null; issues: Array<{ level: 'error' | 'warn'; code: string; text: string }> }

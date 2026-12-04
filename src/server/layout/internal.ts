@@ -294,8 +294,7 @@ function planHead(input: InternalInput, stages: Stages, grid: Grid, beside = fal
   // design D: one bank of each stage beside the machines it feeds, when the line has room for it
   if (beside) for (const site of besideBanks(input, stages, head, grid)) {
     runs.find((r) => r.tier === site.bank.fromTier)!.feeders.push(site.feeder);
-    runs.find((r) => r.tier === site.bank.toTier)!.feeders.push(site.drop);
-    for (const c of [...site.feeder.slice(1), ...site.drop, site.bank.at!]) grid.take(c);
+    for (const chain of site.drops) runs.find((r) => r.tier === site.bank.toTier)!.feeders.push(chain);
     banks.push(site.bank);
   }
   return head;
@@ -325,22 +324,23 @@ function bankPositions(bank: Bank, rows: { first: number; placed: number }): Vec
 const BANK_CLEAR = 2;
 
 /**
- * Where a step-down bank of the line's one stage stands beside the machines it feeds (design D): the machine column of
- * its tier nearest the middle of that tier's machines, on the side of the head that holds at least as many of them, with
- * the transformer above the spine's row (the one row of the line no machine, port or lane cable reaches), the higher
- * tier's run extended along that row to the transformer's front and the lower tier's run dropping from its back to the
- * lane beside its machines — one block above the lane, where the tier's tree lays a cable on the port under it. Every
- * new cell must be free, lie in the line's box and touch no run, bank, machine cell, port or reserved air cell of a
- * tier other than its own, so a bank never stands where a machine, port or air cell needs the cell and no two tiers
- * touch. No site at all when the tier has no machine on the floor, the head has no side with machines, or no column of
- * the tier is free — the line then keeps the banks in its head.
+ * Where the step-down bank of the line's one stage stands beside the machines it feeds (design D): in the machine column
+ * nearest the middle of that tier's machines on the side of the head that holds at least as many of them, with the
+ * transformer above the spine's row (the one row of the line no machine, port or lane cable reaches), the higher tier's
+ * run extended along that row to the transformer's front, and the lower tier's run dropping from its back — one chain
+ * per lane of machines, each along the bank's row to the lane, along the lane to the far end of the line and down there,
+ * where the tier's tree runs back along the lane to the machines beside it. Every new cell must be free, lie in the
+ * line's box and touch no run, bank, machine cell, port or reserved air cell of a tier other than its own, so a bank
+ * never stands where a machine, port or air cell needs the cell, no two tiers touch, and a drop never stands in a lane,
+ * where it would cut the machines past it off from power. No site at all when the tier has no machine on the floor, the
+ * head has no side with machines, a lane's far end is walled in by machines, or no column of the tier is free — the line
+ * then keeps its bank in its head.
  */
 function besideBanks(input: InternalInput, stages: Stages, head: { runs: readonly Run[]; banks: readonly Bank[]; headX: number },
-  grid: Grid): Array<{ bank: Bank; feeder: Vec3[]; drop: Vec3[] }> {
+  grid: Grid): Array<{ bank: Bank; feeder: Vec3[]; drops: Vec3[][] }> {
   const { placement } = input;
-  const [width, , length] = placement.size;
+  const [spanX, , spanZ] = placement.size;      // the line's length along x, its width along z
   const stage = stages.stages[0];
-  if (process.env.LAYOUT_DEBUG !== undefined) console.log('[bank] in', JSON.stringify(placement.size), 'stages', stages.stages.length, 'beside', input.banksBesideMachines === true);
   // a line with two stages would have to stack its banks on the one row above the spine, where the higher bank's low
   // side would touch the lower bank's high side
   if (stages.stages.length !== 1 || stage === undefined) return [];
@@ -348,80 +348,113 @@ function besideBanks(input: InternalInput, stages: Stages, head: { runs: readonl
   const spineZ = placement.spineZ;
   // the supply run's own cell on the spine's row: on the floor at the west end, one up where the head bridges the spine
   const anchorY = placement.headX === 0 ? 0 : 1;
+  // two rows clear of the supply run's own cell: clear of the runs and of the bridge cells they cross the spine on
+  const bankY = anchorY + BANK_CLEAR;
   const fed = placement.units.filter((u) => u.electric && u.ports.power !== null && u.ports.power[1] === 0 && Math.min(u.tier, supply) === stage.toTier);
   const ports = fed.map((u) => u.ports.power!);
   if (ports.length === 0) return [];
-  const cols = [...new Set(ports.map((p) => p[0]))].sort((a, b) => a - b);
-  const middle = (cols[0]! + cols[cols.length - 1]!) / 2;
-  // the lane the bank feeds: the side of the spine with more of the tier's machines, the north lane on a tie
-  const north = ports.filter((p) => p[2] === 0).length;
-  const laneZ = north >= ports.length - north ? 0 : length - 1;
-  // the side of the head with at least as many of the tier's machines, its bank facing the head so the front is fed
   const last = head.headX + headWidthFor(stages) - 1;
-  const east = [...new Set(ports.filter((p) => p[0] > last).map((p) => p[0]))].sort((a, b) => a - b);
-  const west = [...new Set(ports.filter((p) => p[0] < head.headX).map((p) => p[0]))].sort((a, b) => a - b);
-  const side = east.length >= west.length ? east.map((x): [number, number] => [x, WEST]) : west.map((x): [number, number] => [x, EAST]);
-  // the machine column of that lane nearest the middle of the tier, the smaller x on a tie
-  const candidates = side.filter(([x]) => ports.some((p) => p[0] === x && p[2] === laneZ))
-    .sort((a, b) => Math.abs(a[0] - middle) - Math.abs(b[0] - middle) || a[0] - b[0]);
-  if (process.env.LAYOUT_DEBUG !== undefined) console.log('[bank] stages', stages.stages.length, 'ports', ports.length,
-    'lane', laneZ, 'headX', head.headX, 'last', last, 'east', east.length, 'west', west.length, 'cands', candidates.slice(0, 3).map((c) => c.join(':')).join(' '));
+  // the lanes a bank can feed, the lane with more of the tier's machine columns first, the north lane on a tie
+  const lanes = [...new Set(ports.map((p) => p[2]))]
+    .map((z): { z: number; cols: number[] } => ({ z, cols: [...new Set(ports.filter((p) => p[2] === z).map((p) => p[0]))].sort((a, b) => a - b) }))
+    .sort((a, b) => b.cols.length - a.cols.length || a.z - b.z);
+  const push = (chain: Vec3[], p: Vec3): void => {
+    if (chain.length === 0 || posKey(chain[chain.length - 1]!) !== posKey(p)) chain.push(p);
+  };
+  // every bank of the line: the head's, then each bank chosen below (a later bank keeps off the cells of the earlier one)
+  const banks: Bank[] = [...head.banks];
   // the cells a cable may not stand on: every head-bank column (the transformers and the cell above each, which a cable
   // would join), and a bank beside the machines with every face but its front and back
-  const standOff = new Set<string>();
-  for (const b of head.banks) {
-    if (b.at === null) {
-      for (let z = 0; z < length; z++) { standOff.add(posKey([b.x, 0, z])); standOff.add(posKey([b.x, 1, z])); }
-      continue;
+  const standOff = (): Set<string> => {
+    const off = new Set<string>();
+    for (const b of banks) {
+      if (b.at === null) {
+        for (let z = 0; z < spanZ; z++) { off.add(posKey([b.x, 0, z])); off.add(posKey([b.x, 1, z])); }
+        continue;
+      }
+      off.add(posKey(b.at));
+      for (let s = 0; s < 6; s++) {
+        const n = step(b.at, s);
+        if (posKey(n) === posKey(bankIn(b.facing, b.at)) || posKey(n) === posKey(bankOut(b.facing, b.at))) continue;
+        off.add(posKey(n));
+      }
     }
-    standOff.add(posKey(b.at));
-    for (let s = 0; s < 6; s++) {
-      const n = step(b.at, s);
-      if (posKey(n) === posKey(bankIn(b.facing, b.at)) || posKey(n) === posKey(bankOut(b.facing, b.at))) continue;
-      standOff.add(posKey(n));
-    }
-  }
+    return off;
+  };
   // the cells no new cable of `tier` may touch: every run of another tier (its column, its bridge and its feeders,
   // `extra` first) and every transformer standing beside the machines (a transformer joins what touches it)
   const offTier = (tier: number, extra: readonly Vec3[] = []): Set<string> => {
     const off = new Set<string>(extra.map(posKey));
     for (const r of head.runs) if (r.tier !== tier) for (const c of runCells(r)) off.add(posKey(c));
-    for (const b of head.banks) if (b.at !== null) off.add(posKey(b.at));
+    for (const b of banks) if (b.at !== null) off.add(posKey(b.at));
     return off;
   };
-  const push = (chain: Vec3[], p: Vec3): void => {
-    if (chain.length === 0 || posKey(chain[chain.length - 1]!) !== posKey(p)) chain.push(p);
-  };
+  // the columns of the tier's machines on either side of the head: the bank feeds every lane of its tier from the one
+  // transformer, so the site is chosen from all of them together
+  const cols = [...new Set(ports.map((p) => p[0]))].sort((a, b) => a - b);
+  // the side of the head with at least as many of them, the bank facing the head so its front is fed
+  const east = cols.filter((x) => x > last);
+  const west = cols.filter((x) => x < head.headX);
+  if (east.length === 0 && west.length === 0) return [];
+  const side = east.length >= west.length ? east : west;
+  const facing = east.length >= west.length ? WEST : EAST;
+  const dir = facing === WEST ? 1 : -1;
+  // the middle of the columns the bank can feed, which is where a bank of them saves the most
+  const middle = (side[0]! + side[side.length - 1]!) / 2;
+  // the machine column nearest that middle, the smaller x on a tie
+  const candidates = [...side].sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle) || a - b);
+  const stand = standOff();
   const offHigh = offTier(stage.fromTier);
-  for (const [dx, facing] of candidates) {
-    const dir = facing === WEST ? 1 : -1;     // the head lies that way from the bank, so the front faces the head
-    const at: Vec3 = [dx - dir, BANK_Y, spineZ];
+  const offLow = offTier(stage.toTier);
+  const ok = (p: Vec3, off: ReadonlySet<string>): boolean =>
+    p[0] >= 0 && p[0] < spanX && p[2] >= 0 && p[2] < spanZ && p[1] >= 0 && p[1] <= bankY
+    && !grid.isTaken(p) && !stand.has(posKey(p)) && !DIRS.some((_, s) => off.has(posKey(step(p, s))));
+  // a chain's first cell is one the head already holds (the run's own cell, or the bank's back): laid with it, and
+  // touching its own tier by design
+  const clear = (chain: Vec3[], off: ReadonlySet<string>): boolean => chain.slice(1).every((p) => ok(p, off));
+  const sites: Array<{ bank: Bank; feeder: Vec3[]; drops: Vec3[][] }> = [];
+  for (const dx of candidates) {
+    const at: Vec3 = [dx - dir, bankY, spineZ];
     const front = bankIn(facing, at), back = bankOut(facing, at);
-    if (dir > 0 ? at[0] < last + 1 : at[0] > head.headX - 1) continue;         // the bank stands beside the machines, not in the head
-    if (process.env.LAYOUT_DEBUG !== undefined) console.log('[bank] try', posKey(at), 'lane', laneZ, 'cands', candidates.length);
+    if (dir > 0 ? at[0] < last + 1 : at[0] > head.headX - 1) continue;           // the bank stands beside the machines, not in the head
+    if (grid.isTaken(back)) continue;                                            // the bank's back feeds the lane, not a machine
     const feeder: Vec3[] = [[head.headX, anchorY, spineZ]];
-    for (let k = anchorY + 1; k <= BANK_Y; k++) push(feeder, [head.headX, k, spineZ]);
-    for (let x = head.headX + dir; dir > 0 ? x <= front[0] : x >= front[0]; x += dir) push(feeder, [x, BANK_Y, spineZ]);
-    const drop: Vec3[] = [];
-    push(drop, back);
-    for (let k = BANK_Y - 1; k >= 1; k--) push(drop, [dx, k, spineZ]);
-    for (let z = spineZ + (laneZ < spineZ ? -1 : 1); laneZ !== spineZ && z !== laneZ; z += laneZ < spineZ ? -1 : 1) push(drop, [dx, 1, z]);
-    push(drop, [dx, 1, laneZ]);
-    push(drop, [dx, 0, laneZ]);
-    const ok = (p: Vec3, off: ReadonlySet<string>): boolean =>
-      p[0] >= 0 && p[0] < width && p[2] >= 0 && p[2] < length && p[1] >= 0 && p[1] <= BANK_Y
-      && !grid.isTaken(p) && !standOff.has(posKey(p)) && !DIRS.some((_, s) => off.has(posKey(step(p, s))));
-    // a chain's first cell is one the head already holds (the run's own cell, or the bank's back): laid with it, and
-    // touching its own tier by design
-    const clear = (chain: Vec3[], off: ReadonlySet<string>, laid: boolean): boolean => chain.slice(laid ? 1 : 0).every((p) => ok(p, off));
-    const offLow = offTier(stage.toTier, feeder);
-    const why = process.env.LAYOUT_DEBUG !== undefined;
-    if (!clear(feeder, offHigh, true)) { if (why) console.log('[bank] feeder blocked', posKey(at), feeder.filter((p) => !ok(p, offHigh)).map(posKey).join(' ')); continue; }
-    if (!ok(at, new Set([...offHigh, ...offLow]))) { if (why) console.log('[bank] at blocked', posKey(at), DIRS.map((_, s) => step(at, s)).filter((p) => offLow.has(posKey(p)) || offHigh.has(posKey(p))).map(posKey).join(' ')); continue; }
-    if (!clear(drop, offLow, true)) { if (why) console.log('[bank] drop blocked', posKey(at), drop.filter((p) => !ok(p, offLow)).map(posKey).join(' ')); continue; }
-    return [{ bank: { stage: 0, fromTier: stage.fromTier, toTier: stage.toTier, x: at[0], facing, at }, feeder, drop }];
+    for (let k = anchorY + 1; k <= bankY; k++) push(feeder, [head.headX, k, spineZ]);
+    for (let x = head.headX + dir; dir > 0 ? x <= front[0] : x >= front[0]; x += dir) push(feeder, [x, bankY, spineZ]);
+    if (!clear(feeder, offHigh)) continue;
+    // the transformer's own front and back: the two cables it joins are its feeder and its drop, not a tier it touches
+    const atOff = new Set([...offHigh, ...offLow]);
+    atOff.delete(posKey(front)); atOff.delete(posKey(back));
+    if (!ok(at, atOff)) continue;
+    // the drop: one chain per lane, each on the bank's own row (the row clear of every run, of the machines and of the
+    // logistics laid under them) across to the lane, along it to the far end of the line and down there, where the
+    // tier's tree runs back along the lane to the machines beside it. A drop never stands in a lane, where it would cut
+    // the machines past it off from power.
+    const drops: Vec3[][] = [];
+    let built = true;
+    for (const lane of lanes) {
+      let landX = -1;
+      for (let x = dir > 0 ? spanX - 1 : 0; dir > 0 ? x > dx : x < dx; x -= dir) {
+        if (!grid.isTaken([x, 0, lane.z])) { landX = x; break; }
+      }
+      if (landX < 0) { built = false; break; }                                   // the lane's far end is walled in by machines
+      const chain: Vec3[] = [back];
+      const stepZ = lane.z < spineZ ? -1 : 1;
+      for (let z = spineZ; z !== lane.z; z += stepZ) push(chain, [dx, bankY, z + stepZ]);
+      for (let x = dx; x !== landX; x += dir) push(chain, [x, bankY, lane.z]);
+      push(chain, [landX, bankY, lane.z]);
+      for (let k = bankY - 1; k >= 0; k--) push(chain, [landX, k, lane.z]);
+      if (!clear(chain, offTier(stage.toTier, feeder))) { built = false; break; }
+      drops.push(chain);
+    }
+    if (!built) continue;
+    for (const c of [...feeder.slice(1), at, ...drops.flat()]) grid.take(c);      // the line keeps off these cells
+    const bank: Bank = { stage: 0, fromTier: stage.fromTier, toTier: stage.toTier, x: at[0], facing, at };
+    banks.push(bank);
+    sites.push({ bank, feeder, drops });
+    break;
   }
-  return [];
+  return sites;
 }
 
 /** The cell a unit's power reaches it through: the machine (singleblock) or its energy hatch, behind the power port. */
@@ -616,6 +649,8 @@ interface Sizing {
   /** Volts each bank's packets lose on the run above before they reach it, by stage index. */
   bankLoss: number[];
   bankBlocks: number[];
+  /** The EU/t each bank of the head steps down — the draw of the machines whose nearest entry is that bank — by bank index. */
+  bankEu: number[];
   /** The supply tier's consumers with the cables from each landing candidate (by `InternalResult.supplyRun`) to them, for `supplyRunLoss`. */
   supply: SupplyLoss | null;
 }
@@ -740,6 +775,22 @@ function sizePower(input: InternalInput, stages: Stages, head: { runs: readonly 
       }
       return best;
     };
+    /** The bank of `tier` whose entry reaches `p` by the shortest path (the entry `blocksTo` measures from); null if none. */
+    const feedBank = (tier: number, p: Vec3): number | null => {
+      const key = posKey(p);
+      const idx = head.banks.map((b, i) => [b.toTier, i] as const).filter(([t]) => t === tier).map(([, i]) => i);
+      let best: number | undefined;
+      let bank: number | null = null;
+      (reach.get(tier) ?? []).forEach((group, g) => {
+        let worst: number | undefined;
+        for (const seen of group) {
+          const d = seen.get(key);
+          if (d !== undefined && (worst === undefined || d + 1 > worst)) worst = d + 1;
+        }
+        if (worst !== undefined && (best === undefined || worst < best)) { best = worst; bank = idx[g]!; }
+      });
+      return bank;
+    };
     const unitBlocks = units.map((u): number | undefined => {
       const feed = Math.min(u.tier, supply);
       const tree = treeOf.get(feed);
@@ -764,6 +815,15 @@ function sizePower(input: InternalInput, stages: Stages, head: { runs: readonly 
     const bankLoss = current.stages.map((s, i) => lossPerBlock(s.fromTier) * bankBlocks[i]!);
     const totalLoss = (u: PlacedUnit, i: number): number => unitLoss[i]! + (Math.min(u.tier, supply) === supply ? supplyLoss : 0);
     const unitAmps = units.map((u, i) => Math.ceil(u.euPerTick / deliveredVolts(voltsOf(Math.min(u.tier, supply)), totalLoss(u, i))));
+    // the draw each bank steps down: every machine counts at the bank that feeds it, so a bank standing beside the
+    // machines (design D) carries the machines beside it and the head's bank carries the rest
+    const bankEu = head.banks.map(() => 0);
+    units.forEach((u, i) => {
+      const feed = Math.min(u.tier, supply);
+      if (feed === supply || u.ports.power === null) return;
+      const b = feedBank(feed, u.ports.power);
+      if (b !== null) bankEu[b]! += u.euPerTick;
+    });
     const groups = tierGroups(units.map((u, i) => ({ tier: u.tier, euPerTick: u.euPerTick, lossVolts: totalLoss(u, i) })));
     const lossAbove = (fromTier: number): number => {
       const i = current.stages.findIndex((s) => s.fromTier === fromTier);
@@ -782,7 +842,7 @@ function sizePower(input: InternalInput, stages: Stages, head: { runs: readonly 
       && [...nextCables].every(([tier, c]) => cables.get(tier)?.cable.mteId === c.cable.mteId);
     result = {
       stages: sized, cables: nextCables, rows: merged.map((s) => bankRows(s.count, length, placement.spineZ, placement.headX > 0)), unitLoss, unitAmps, unitBlocks,
-      bankLoss, bankBlocks, supply: null,
+      bankLoss, bankBlocks, bankEu, supply: null,
     };
     current = sized;
     cables = nextCables;
@@ -812,14 +872,26 @@ function supplyConsumers(pack: Pack, sizing: Sizing, supply: number, units: read
   });
   const top = sizing.stages.stages.findIndex((s) => s.fromTier === supply);
   if (top !== -1) {
-    // every bank of the top stage takes its input amps where its front touches the supply run: the head's rows, and a
-    // bank standing beside the machines (design D) at the far end of the run extended along the line to reach it
-    const amps = sizing.stages.stages[top]!.ampsIn;
-    for (const b of banks) {
-      if (b.stage !== top) continue;
-      const rows = bankPositions(b, sizing.rows[top]!).map((p) => blocksAt(bankIn(b.facing, p))).filter((b2): b2 is number[] => b2 !== undefined);
-      if (rows.length > 0) consumers.push({ amps, blocks: candidates.map((_, i) => Math.max(...rows.map((r) => r[i]!))) });
-    }
+    // every bank of the top stage takes the amps of the machines it feeds where its front touches the supply run: the
+    // head's rows, and a bank standing beside the machines (design D) at the far end of the run extended along the line
+    const fronts = (b: Bank): number[] | undefined => {
+      const rows = bankPositions(b, sizing.rows[top]!).map((p) => blocksAt(bankIn(b.facing, p))).filter((r): r is number[] => r !== undefined);
+      return rows.length === 0 ? undefined : candidates.map((_, i) => Math.max(...rows.map((r) => r[i]!)));
+    };
+    let fed = 0;
+    banks.forEach((b, i) => {
+      if (b.stage !== top) return;
+      const blocks = fronts(b);
+      const amps = Math.ceil((sizing.bankEu[i] ?? 0) / voltsOf(supply));
+      if (blocks === undefined || amps === 0) return;
+      fed += amps;
+      consumers.push({ amps, blocks });
+    });
+    // a machine whose port is not wired counts at the head's bank, the farthest of them all
+    const rest = Math.ceil(sizing.stages.stages[top]!.ampsIn) - fed;
+    const headBank = banks.find((b) => b.stage === top && b.at === null);
+    const headBlocks = rest > 0 && headBank !== undefined ? fronts(headBank) : undefined;
+    if (headBlocks !== undefined) consumers.push({ amps: rest, blocks: headBlocks });
   }
   return { tier: supply, cable: chosen.cable.name, lossPerBlock: chosen.cable.cable?.lossPerBlock ?? 0,
     remedy: lossRemedy(pack, supply, Math.ceil(chosen.amps / chosen.runs), chosen.cable, true), consumers };
@@ -856,16 +928,17 @@ function layPower(input: InternalInput, head: { runs: readonly Run[]; banks: rea
       laidCells.add(posKey(c));
     }
     for (let z = 0; z + 1 < run.cells.length; z++) grid.links.push([run.cells[z]!, run.cells[z + 1]!]);
-    // the chains that feed a bank beside the machines: each starts on a cell the run already holds, so its first cell is
-    // laid with the run and every later cell is one cable of this tier
+    // the chains that feed a bank beside the machines (design D): a chain of the head's own starts on a cell the head has
+    // just laid, and a bank's drop chain starts on the cell behind its transformer — every cell of a chain that is not
+    // cable yet becomes a cable of this tier, so the transformer joins the cable at its front and at its back
     for (const chain of run.feeders) {
-      for (let i = 1; i < chain.length; i++) {
+      for (let i = 0; i < chain.length; i++) {
         const c = chain[i]!;
         if (!laidCells.has(posKey(c))) {
           grid.lay(c, cable, 'cable', cable.name);
           laidCells.add(posKey(c));
         }
-        grid.links.push([chain[i - 1]!, c]);
+        if (i > 0) grid.links.push([chain[i - 1]!, c]);
       }
     }
     laidRun.set(run.tier, laidCells.size);

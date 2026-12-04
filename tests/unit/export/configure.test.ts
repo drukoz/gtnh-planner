@@ -8,6 +8,7 @@ import {
   EXPORT_PROPERTIES, EulaError, StartScriptError, configureClone, detectPackVersion, findStartScript, makeExportId, readLevelName,
   readStartArgs, rewriteProperties,
 } from '../../../src/server/export/configure.ts';
+import { APFS } from '../../helpers/apfs.ts';
 import { makeFakeServer } from '../../helpers/fake-server.ts';
 
 describe('server.properties', () => {
@@ -41,7 +42,8 @@ describe('start script', () => {
   });
 });
 
-describe('configureClone', () => {
+// both make a clone first, and the clone is an APFS clone (`cp -c`), which other systems do not have
+describe.skipIf(!APFS)('configureClone', () => {
   async function clone(eula = true) {
     const root = await mkdtemp(join(tmpdir(), 'gp-conf-'));
     const source = await makeFakeServer(join(root, 'server'), { eula });
@@ -86,7 +88,8 @@ describe('properties and start script details', () => {
   });
 });
 
-describe('configureClone never writes through a link', () => {
+// the clone's links are made from a clone, so these need an APFS volume too
+describe.skipIf(!APFS)('configureClone never writes through a link', () => {
   async function linkedClone() {
     const root = await mkdtemp(join(tmpdir(), 'gp-link-'));
     const source = await makeFakeServer(join(root, 'server'));

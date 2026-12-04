@@ -1,6 +1,6 @@
 # GTNH Line Planner
 
-Plan efficient automation lines for **GregTech: New Horizons 2.9**, fitted into the base you already have.
+Plan efficient automation lines for **GregTech: New Horizons**, fitted into the base you already have. The planner works with the GTNH version of your own server — the exports it runs on are made from it — and is developed and tested on 2.9.
 
 - Pick any item or fluid from the pack and a rate (or a one-off batch).
 - Get the recipe chain that uses the least raw material at your current tier.
@@ -9,7 +9,7 @@ Plan efficient automation lines for **GregTech: New Horizons 2.9**, fitted into 
 
 ## Export your pack
 
-You need macOS (the copy uses APFS clones), Node 24, the Java your GTNH 2.9 server runs on (Java 25 works), and the server folder.
+You need macOS (the copy uses APFS clones), Node 24, the Java your GTNH server runs on (Java 25 works), and the server folder.
 
 1. `npm install`
 2. `npm run export -- --server "/path/to/your/GTNH server folder"` — the first time; afterwards just `npm run export`.

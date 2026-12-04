@@ -29,6 +29,9 @@
 // - electric: only for a non-wildcard item that is an IC2 IElectricItem with a finite maxCharge > 0.
 // - Crop table: adds no line to items.jsonl.gz, so an export with it has the items and recipe ids of one without it;
 //   an item the item table lacks is written inline in the crop line (CropItemRef).
+// - Failed and skipped sections: an optional section that throws is listed in the manifest's failedSections and the
+//   export goes on; one named by -Dgtnhplanner.skipSections in skippedSections. Neither wrote any file of its
+//   SECTION_FILES entry, and the loader reads the ones it lacks as empty, with one warning per section.
 // - Markers: EXPORT_OK or EXPORT_FAILED is written after every other file is closed.
 // - Format versions: the loader reads /1 (every export written before /2) and /2. /2 adds the manifest's
 //   mcVersion and loader, and an optional ns on a machine line (the namespace of a machine a later adapter
@@ -137,6 +140,29 @@ export const EXPORT_FILES: { readonly manifest: 'manifest.json' } & { readonly [
 /** Files an export may lack: the crop table comes only from exporter 0.5.0 on (self-contained from 0.5.1), and only with CropsNH installed. */
 export const OPTIONAL_EXPORT_FILES: readonly ExportFileKey[] = ['structures', 'crops'];
 
+/**
+ * The exporter's sections and the files each writes: the `ctx.jsonl(…)` keys of the section of that name under
+ * `exporter-mod/src/main/java/io/github/drukoz/gtnhplanner/export/sections/`, keyed by `ExportSection.name()` (the same
+ * name `manifest.json` lists in `failedSections` and `skippedSections`). A section that failed or was skipped wrote
+ * none of its files, so the loader reads the ones it lacks as empty (load.ts, `dirSource`).
+ * `items`, `manifest.json` and the markers are written after the last section and belong to no section; the
+ * `textures` section writes `textures.json.gz`, which is not one of `EXPORT_FILES` (assets/textures-dump.ts).
+ * Both tables — this one and the Java sections — must stay in step.
+ */
+export const SECTION_FILES: Readonly<Record<string, readonly ExportFileKey[]>> = {
+  fluids: ['fluids', 'fluidContainers'],
+  oreDict: ['oreDict'],
+  recipeMaps: ['recipeMaps', 'recipesGt'],
+  recipesAssemblyLine: ['recipesAssemblyLine'],
+  recipesCrafting: ['recipesCrafting'],
+  recipesFurnace: ['recipesFurnace'],
+  machines: ['machines'],
+  structures: ['structures'],
+  materials: ['materials', 'oreMaterials'],
+  worldgen: ['dimensions', 'celestial', 'oreVeins', 'smallOres', 'undergroundFluids', 'voidMiner', 'gasSiphon', 'spacePump', 'spaceAsteroids'],
+  crops: ['crops'],
+};
+
 export interface ManifestFile {
   format: ExportFormat; exportId: string; exporterVersion: string; exportedAt: string; packVersion: string; gtVersion: string;
   // optional addition (/2): the Minecraft version and loader the export came from (a /1 manifest loads with
@@ -148,4 +174,7 @@ export interface ManifestFile {
   counts: Partial<Record<ExportFileKey | 'hatchRules', number>>;
   nameFailures: number; nameFailureSamples: string[]; sectionMillis: Record<string, number>;
   failedSections: string[]; skippedSections: string[]; warnings: string[];
+  // optional addition (export checks V2b): the GregTech version the exporter jar was built against, written by
+  // exporter builds from V1 on; the export checks warn when it differs from gtVersion
+  builtAgainstGt?: string;
 }

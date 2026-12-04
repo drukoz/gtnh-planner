@@ -158,12 +158,20 @@ describe('placement', () => {
     expect(overlaps(p.blocks)).toEqual([]);
   });
 
-  it('gives each unit its own spine cell (routed) and keeps AE2 interfaces apart', () => {
+  it('gives each unit its own spine cell, packs AE2 single blocks as close and keeps a multiblock a column clear', () => {
     const { units } = unitsFromPlan(layoutPack(), twoStep());
     expect(placeUnits(units, { headWidth: 1, portSpacing: 1 }).units.map((u) => u.at[0])).toEqual([1, 2, 3]);
+    // every unit here is one column wide, so its machine fills the row cell behind its own port and an AE2 interface in
+    // the next column stands behind the neighbour's machine, touching nothing of it (`unitSpacing`)
     const ae2 = placeUnits(units, { headWidth: 1, portSpacing: 2 });
-    expect(ae2.units.map((u) => u.at[0])).toEqual([1, 3, 5]);
-    expect(ae2.tailX).toBe(6);
+    expect(ae2.units.map((u) => u.at[0])).toEqual([1, 2, 3]);
+    expect(ae2.tailX).toBe(4);
+    // the EBF is wider than its port: its machine blocks run along the row beside the spine cells on each side of it, so
+    // its ports (and its neighbours' ports) keep the mode's spacing of two
+    const wide = placeUnits(unitsFromPlan(layoutPack(), makePlan([ebfStep, { id: 'm', mteId: IDS.MACERATOR, count: 1 }])).units,
+      { headWidth: 1, portSpacing: 2 });
+    expect(wide.units.map((u) => [u.stepId, u.at[0]])).toEqual([['e', 1], ['m', 5]]);
+    expect(wide.units.map((u) => u.ports.items)).toEqual([[[3, 0, 4], [1, 0, 4]], [[5, 0, 4]]]);
   });
 
   it('turns multiblocks to face the spine and keeps their air cells free', () => {

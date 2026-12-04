@@ -53,8 +53,9 @@ export interface LayoutDeps {
   /** The A* budget of each hookup search (default `MAX_PATH_NODES`). */
   maxPathNodes?: number;
   /**
-   * Tests only: called once with the line's own placement and internal route as `buildLocal` chose them (RUK-121), so a
-   * test reads the line the layout was built from instead of laying it again by hand.
+   * Tests only: called once with the line's own placement and internal route as the layout laid them (RUK-121), after a
+   * middle head was given back to the west end when its hookup found no route (W2), so a test reads the line the layout
+   * was built from instead of laying it again by hand.
    */
   localLine?: (line: { placement: Placement; internal: InternalResult }) => void;
 }
@@ -274,6 +275,18 @@ function handWork(line: LocalLine): { unwired: number; transformers: number } {
   return { unwired: line.warnings.filter((w) => w.code === 'route_failed').length, transformers: needed - placed };
 }
 
+/** What `buildLocal` lays: the line to build the layout from, and the west-end line it did not keep. */
+interface BuiltLine {
+  line: LocalLine;
+  /**
+   * The same line with its head at the west end, kept only when `line` has a head in the middle. The head is chosen on
+   * the line's own loss, before the site and its hookup are known, and a middle head's hookup can find no route where
+   * the west head's routes: `layoutLine` lays this line on the ground and routes its hookups when that happens, and
+   * keeps it when they route. Null when the west head won, so nothing is laid twice.
+   */
+  west: LocalLine | null;
+}
+
 /**
  * The line in its own grid, its power head where the line loses least (RUK-121). The line is laid with the head at its
  * west end and, given the stages, again with each of `headSplits` of its units west of a head in the middle. A middle
@@ -282,14 +295,15 @@ function handWork(line: LocalLine): { unwired: number; transformers: number } {
  * west-end line's, which must lose something; otherwise the line is the west-end one, exactly the line laid before RUK-121.
  * That line is then laid once more with a step-down bank standing beside the machines it feeds (design D, on the head
  * just chosen), kept on the same two terms: at least `MIDDLE_HEAD_MIN_CUT` less loss, and no more left to finish by hand.
+ * When a middle head wins, the west-end line is kept with it (`BuiltLine.west`) for `layOnGround`'s fallback (W2).
  */
-function buildLocal(input: LocalInput): LocalLine {
+function buildLocal(input: LocalInput): BuiltLine {
   const west = buildLocalAt(input, 0);
-  if (input.stages === null) return west;
+  if (input.stages === null) return { line: west, west: null };
   // a line that loses nothing of its own (lossless cable such as ULV Red Alloy, no banks) keeps the west head: a middle
   // head cannot cut that, and would only make the line taller and longer
   const westLoss = lineLoss(west);
-  if (westLoss <= 0) return west;
+  if (westLoss <= 0) return { line: west, west: null };
   // a middle head's bank has room on one side of the spine only: a middle head that leaves more to finish by hand than
   // the west head (a transformer, a connection) is never kept, whatever it saves
   const westHand = handWork(west);
@@ -315,13 +329,29 @@ function buildLocal(input: LocalInput): LocalLine {
   const beside = buildLocalAt(input, withMiddle ? middleUnits : 0, true);
   const headHand = handWork(head);
   const besideHand = handWork(beside);
-  if (process.env.LAYOUT_DEBUG !== undefined) {
-    console.log(`[D] headX=${head.placement.headX} headLoss=${lineLoss(head).toFixed(1)} besideLoss=${lineLoss(beside).toFixed(1)}`
-      + ` headHand=${JSON.stringify(headHand)} besideHand=${JSON.stringify(besideHand)}`
-      + ` keep=${besideHand.unwired <= headHand.unwired && besideHand.transformers <= headHand.transformers && lineLoss(beside) <= (1 - MIDDLE_HEAD_MIN_CUT) * headLoss}`);
-  }
-  return besideHand.unwired <= headHand.unwired && besideHand.transformers <= headHand.transformers
-    && lineLoss(beside) <= (1 - MIDDLE_HEAD_MIN_CUT) * headLoss ? beside : head;
+  const kept = besideHand.unwired <= headHand.unwired && besideHand.transformers <= headHand.transformers
+    && lineLoss(beside) <= (1 - MIDDLE_HEAD_MIN_CUT) * headLoss;
+  // a middle head is kept on the line's own loss alone, which cannot see the hookup: hand the west-end line to
+  // `layoutLine` so it can give the head back when the hookup finds no route from the middle (W2)
+  return { line: kept ? beside : head, west: withMiddle ? west : null };
+}
+
+/** The warning of a line whose middle power head was given back to the west end because its hookup found no route (W2). */
+function headMovedWarning(): PlanWarning {
+  return {
+    code: 'power_head_moved',
+    text: 'The power hookup found no free route to the power head in the middle of the line: the head stands at its west '
+      + 'end, where the hookup routes, and the line loses what a head in the middle would have saved',
+  };
+}
+
+/**
+ * Whether `hooked`'s power hookup is a dashed guide with `no_path` (a hookup that was searched and found no route).
+ * False when there is no power hookup at all — no base, no power network, nothing to feed — which no head can fix.
+ */
+function powerHookupUnrouted(hooked: Hookups | null): boolean {
+  const power = hooked?.power;
+  return power !== undefined && power !== null && !power.build.hookup.found;
 }
 
 /**
@@ -710,6 +740,83 @@ function landingIndex(line: LocalLine, frame: Frame, hookup: Hookup | undefined)
   return z === -1 ? null : z;
 }
 
+/**
+ * One laid-out line as it stands on the ground: stages 6–8 of `layoutLine` — the site found for the line and the areas
+ * kept for its farms (add-on 17), the line's blocks turned and placed in the world, and the hookups that join it to the
+ * base's power and logistics networks, with what the line and its hookup together lose and how that fits the network.
+ */
+interface Placed {
+  line: LocalLine;
+  /** The areas kept for the plan's new farms beside the line, and the box the line and its areas take (add-on 17). */
+  areas: FarmArea[];
+  /** The site the line stands on and the voxels its search read; null when the project has no base. */
+  chosen: { site: Site; vox: Voxels | null; warnings: PlanWarning[] } | null;
+  /** The site's warnings, or the warnings that the project has no scan and no base. */
+  siteWarnings: PlanWarning[];
+  frame: Frame;
+  /** The site's whole size (the line's box with its farms' areas, turned), and the line's own box and size in the world. */
+  worldSize: Vec3; lineBox: PathBounds; lineSize: Vec3;
+  /** The areas kept for the farms, in the world. */
+  kept: ReservedArea[];
+  /** Stage 8: the hookups with their blocks, warnings and taps; null when the project has no base. */
+  hooked: Hookups | null;
+  /** The line's blocks, the hookup blocks and the ghosts of the taps the hookups join, in `compareBlocks` order. */
+  blocks: LayoutBlock[];
+  /** The AE2 parts' idle draw, and the power the line needs with it added (architecture §11.13). */
+  idle: number; need: PowerSummary;
+  /** The supply run's loss from the cell the power hookup lands on (the worst cell without a hookup), and the loss the
+   * power need counts: the banks, the line's cables, the supply run and the hookup (spec §3.5). */
+  supplyRun: { lossEUt: number; warning: PlanWarning | null; tier: TierLoss | null }; loss: LayoutLoss;
+  /** How the need fits the base's network, with the generators it suggests; null when the project has no base. */
+  fit: { power: PowerSummary; optional: BomLine[] } | null;
+}
+
+/**
+ * Stages 6–8 of `layoutLine` for one laid-out line, with everything that stays the same whatever head the line keeps.
+ * `layoutLine` runs it for the line `buildLocal` chose, and once more for the west-end line when a middle head's power
+ * hookup finds no route (`powerHookupUnrouted`) — so the second run, and its site search, costs nothing on a line whose
+ * hookup routes.
+ */
+async function layOnGround(input: {
+  pack: Pack; plan: Plan; parts: Parts; scan: WorldScan; project: Project; base: Base | null; deps: LayoutDeps;
+  line: LocalLine; dim: number; supplyTier: number; powerNet: PowerNetwork | null; supply: ReturnType<typeof supplyTaps> | null;
+  logisticsNet: LogisticsNetwork | null; fitCtx: PlanContext; worldWarnings: PlanWarning[];
+}): Promise<Placed> {
+  const { pack, plan, parts, scan, project, base, deps, line, dim, supplyTier, powerNet, supply, logisticsNet, fitCtx, worldWarnings } = input;
+  // the areas kept for the plan's new farms beside the line, and the box the line and its areas take (add-on 17)
+  const areas = farmAreas(plan, line.size);
+  const extent = farmExtent(line.size, areas);
+  // stages 6–7: the site is found for the line and its farms' areas together, which turn with it as one box
+  const chosen = base === null ? null
+    : await chooseSite({ scan, project, base, line, size: extent, powerTaps: supply?.taps ?? null, logisticsNet, deps });
+  const frame = frameAt(chosen?.site ?? null, extent);
+  const siteWarnings = chosen?.warnings ?? worldWarnings;
+  const worldSize = rotatedSize(extent, frame.rotation);
+  // the line's own box and size in the world: its site pin, its roof and its blocks' step ids go by them
+  const lineBox = worldBoxOf(line.size, frame);
+  const lineSize = rotatedSize(line.size, frame.rotation);
+  const lineBlocks = line.blocks.map((b) => worldBlock(b, frame));
+  const kept = areas.map((a) => reservedArea(a, (p) => worldPos(p, frame)));
+  // stage 8
+  const hooked = base === null ? null : buildHookups({
+    pack, parts, scan, dim, line, frame, vox: chosen?.vox ?? null, lineBlocks, supplyTier, powerNet,
+    powerTaps: supply?.taps ?? [], logisticsNet, maxNodes: deps.maxPathNodes, areas: kept.map(areaBounds),
+  });
+  const blocks = [...lineBlocks, ...(hooked?.blocks ?? [])].sort(compareBlocks);
+  const idle = ae2IdleEUt(blocks, parts);
+  const need = withIdleDraw(plan.power, idle);
+  // the supply run's own loss counts from where the hookup lands on it (the worst cell without a hookup)
+  const supplyRun = supplyRunLoss(line.internal.supply, landingIndex(line, frame, hooked?.power?.build.hookup));
+  // the need counts the banks' emitter loss, the line's own cables and the hookup (spec §3.5)
+  const lossEUt = (line.stages?.lossEUt ?? 0) + line.internal.lossEUt + supplyRun.lossEUt + (hooked?.power?.build.lossEUt ?? 0);
+  // the loss tier by tier (RUK-116, design G2): the supply run's entry counts from the hookup's landing cell and is the
+  // highest tier, so the list stays tier descending
+  const tiers: TierLoss[] = [...(supplyRun.tier === null ? [] : [supplyRun.tier]), ...line.internal.tiers];
+  const loss: LayoutLoss = { tiers, hookupEUt: hooked?.power?.build.lossEUt ?? 0, banksEUt: line.stages?.lossEUt ?? 0, totalEUt: lossEUt };
+  const fit = base === null ? null : fitPower({ power: need, ctx: fitCtx, extraLossEUt: lossEUt, pack, tier: supplyTier });
+  return { line, areas, chosen, siteWarnings, frame, worldSize, lineBox, lineSize, kept, hooked, blocks, idle, need, supplyRun, loss, fit };
+}
+
 /** Spec §3.6 (AE2 idle draw, architecture §11.13): the line's power need with its ME parts' idle draw added. */
 function withIdleDraw(power: PowerSummary, idle: number): PowerSummary {
   return idle > 0 ? { ...power, averageEUt: power.averageEUt + idle, peakEUt: power.peakEUt + idle } : { ...power };
@@ -758,6 +865,7 @@ function unknownParts(pack: Pack, parts: Parts, blocks: readonly LayoutBlock[], 
 /** Warnings pinned at the site centre (stage 9). */
 const SITE_PINNED: ReadonlySet<string> = new Set([
   'site_not_clear', 'placement_blocked', 'placement_unchecked', 'placement_ignored', 'no_power_tap', 'routed_missing', 'ae2_missing',
+  'power_head_moved',
 ]);
 
 // ---- Farms (add-on 17) ----
@@ -878,49 +986,31 @@ export async function layoutLine(pack: Pack, plan: Plan, scan: WorldScan, projec
   }
 
   // stage 5; from here on the stages are the ones sized for the volts every machine gets
-  const line = buildLocal({ pack, plan, parts, mode, units, stages: provisional, network: logisticsNet });
-  deps.localLine?.({ placement: line.placement, internal: line.internal });
-  const { stages } = line;
-  // the areas kept for the plan's new farms beside the line, and the box the line and its areas take (add-on 17)
-  const areas = farmAreas(plan, line.size);
-  const extent = farmExtent(line.size, areas);
+  const laid = buildLocal({ pack, plan, parts, mode, units, stages: provisional, network: logisticsNet });
   const replaced = replacedCasings(units);
+  // what stages 6–8 need of the world, which is the same for either head
+  const ground = { pack, plan, parts, scan, project, base, deps, dim, supplyTier, powerNet, supply, logisticsNet, fitCtx, worldWarnings };
+
+  // stages 6–8: the site is found for the line and its farms' areas together, which turn with it as one box
+  let onGround = await layOnGround({ ...ground, line: laid.line });
+  // A power head in the middle of the line is chosen on the line's own loss, which cannot see the hookup: on a line too
+  // long for the ground round its base the hookup then finds no route where the west-end head's routes. The line keeps
+  // its power hookup by giving the head back — the west-end line `buildLocal` laid goes on the ground and wins when its
+  // hookup routes. When both route the middle head is kept, loss margin and all (`MIDDLE_HEAD_MIN_CUT`).
+  let headMoved = false;
+  if (laid.west !== null && powerHookupUnrouted(onGround.hooked)) {
+    const west = await layOnGround({ ...ground, line: laid.west });
+    if (!powerHookupUnrouted(west.hooked)) {
+      onGround = west;
+      headMoved = true;
+    }
+  }
+  const { line, areas, chosen, siteWarnings, frame, worldSize, lineBox, lineSize, kept, hooked, blocks, idle, need, supplyRun, loss, fit } = onGround;
+  const { stages } = line;
+  deps.localLine?.({ placement: line.placement, internal: line.internal });
   const supplyWarnings: PlanWarning[] = stages === null || powerNet === null || supply === null || !supply.other ? [] : [{ code: 'power_tap_tier',
     text: `The ${tierName(powerNet.voltageTier)} network has no ${tierName(powerNet.voltageTier)} cable to tap: the line is fed at `
       + `${tierName(supplyTier)} from a cable behind one of its transformers` }];
-
-  // stages 6–7: the site is found for the line and its farms' areas together, which turn with it as one box
-  const chosen = base === null ? null
-    : await chooseSite({ scan, project, base, line, size: extent, powerTaps: supply?.taps ?? null, logisticsNet, deps });
-  const frame = frameAt(chosen?.site ?? null, extent);
-  const vox = chosen?.vox ?? null;
-  const siteWarnings = chosen?.warnings ?? worldWarnings;
-  const worldSize = rotatedSize(extent, frame.rotation);
-  // the line's own box and size in the world: its site pin, its roof and its blocks' step ids go by them
-  const lineBox = worldBoxOf(line.size, frame);
-  const lineSize = rotatedSize(line.size, frame.rotation);
-  const lineBlocks = line.blocks.map((b) => worldBlock(b, frame));
-  const kept = areas.map((a) => reservedArea(a, (p) => worldPos(p, frame)));
-
-  // stage 8
-  const hooked = base === null ? null : buildHookups({
-    pack, parts, scan, dim, line, frame, vox, lineBlocks, supplyTier, powerNet, powerTaps: supply?.taps ?? [], logisticsNet, maxNodes: deps.maxPathNodes,
-    areas: kept.map(areaBounds),
-  });
-  const blocks = [...lineBlocks, ...(hooked?.blocks ?? [])].sort(compareBlocks);
-  const idle = ae2IdleEUt(blocks, parts);
-  const need = withIdleDraw(plan.power, idle);
-  // the supply run's own loss counts from where the hookup lands on it (the worst cell without a hookup)
-  const supplyRun = supplyRunLoss(line.internal.supply, landingIndex(line, frame, hooked?.power?.build.hookup));
-  // the need counts the banks' emitter loss, the line's own cables and the hookup (spec §3.5)
-  const lossEUt = (stages?.lossEUt ?? 0) + line.internal.lossEUt + supplyRun.lossEUt + (hooked?.power?.build.lossEUt ?? 0);
-  // the loss tier by tier (RUK-116, design G2): the supply run's entry counts from the hookup's landing cell and is the
-  // highest tier, so the list stays tier descending
-  const tiers: TierLoss[] = [...(supplyRun.tier === null ? [] : [supplyRun.tier]), ...line.internal.tiers];
-  const hookupEUt = hooked?.power?.build.lossEUt ?? 0;
-  const banksEUt = stages?.lossEUt ?? 0;
-  const loss: LayoutLoss = { tiers, hookupEUt, banksEUt, totalEUt: lossEUt };
-  const fit = base === null ? null : fitPower({ power: need, ctx: fitCtx, extraLossEUt: lossEUt, pack, tier: supplyTier });
 
   // stages 10–11 (parts and warnings first: the warning pins come from them)
   // the casings of layers the layout added to an exported structure are parts too: Plan 2 lists the exported one
@@ -930,7 +1020,8 @@ export async function layoutLine(pack: Pack, plan: Plan, scan: WorldScan, projec
   // the static feeding rules read the line as laid out (architecture §11 entry 51)
   const warnings = dedupeWarnings([
     ...(base === null ? siteWarnings : []), ...unitWarnings, ...line.warnings, ...(supplyRun.warning === null ? [] : [supplyRun.warning]),
-    ...(base === null ? [] : siteWarnings), ...supplyWarnings, ...(hooked?.warnings ?? []), ...unknownParts(pack, parts, blocks, bom, nameOf),
+    ...(base === null ? [] : siteWarnings), ...supplyWarnings, ...(headMoved ? [headMovedWarning()] : []),
+    ...(hooked?.warnings ?? []), ...unknownParts(pack, parts, blocks, bom, nameOf),
     ...feedingWarnings({ pack, plan, layout: { mode, blocks } }),
   ]);
 

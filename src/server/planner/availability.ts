@@ -2,7 +2,7 @@
 // and capabilities the group can use at its tier, which goods it can get from them (a forward-chaining fixpoint over the
 // recipes it can run), where each good comes from, and what would unlock a good it cannot get yet.
 
-import { legacyMteId, type MachineId } from '../../shared/ids.ts';
+import { type MachineId } from '../../shared/ids.ts';
 import { defaultCoilHeat } from '../../shared/gt/overclock.ts';
 import { V, tierName } from '../../shared/gt/tiers.ts';
 import { isFluidKey, type ItemKey, type StuffKey } from '../../shared/keys.ts';
@@ -265,8 +265,8 @@ export interface Availability {
    * among that slot's available options. With supporting lines off, only shallow derived materials are bought.
    */
   depth(key: StuffKey): number;
-  /** The multiblocks the group can build: their controller item is available (`PlanEnv.multiblocks`). */
-  multiblocks: ReadonlySet<number>;
+  /** The multiblocks the group can build, by machine id: their controller item is available (`PlanEnv.multiblocks`). */
+  multiblocks: ReadonlySet<MachineId>;
   /** Ids of the recipes that make an ore material from free inputs alone (`fromNothingRecipes`, `PlanEnv.fromNothing`). */
   fromNothing: ReadonlySet<string>;
 }
@@ -648,7 +648,7 @@ function computeState(pack: Pack, env: PlanEnv): State {
 
   const fromNothingIds = new Set([...fromNothing].map((i) => (pack.recipes[i] as Recipe).id));
   return {
-    avail: { tier: env.tier, available, classOf, sources, why, derivedFrom, depth, multiblocks: new Set([...built].map(legacyMteId)), fromNothing: fromNothingIds },
+    avail: { tier: env.tier, available, classOf, sources, why, derivedFrom, depth, multiblocks: built, fromNothing: fromNothingIds },
     rank, materialSources, fluidSources,
   };
 }
