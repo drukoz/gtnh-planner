@@ -106,7 +106,7 @@ What PR #5 delivers, against "The work" above:
 
 - **A** (RUK-116): built as designed.
 - **B** (RUK-115) and **C** (RUK-120): built. C prices one route to all the landing cells plus one to each of the 3 that lose least inside the line, rather than a route to every cell, so the stress tests stay inside their time limits. It moved no landing cell on the 12 standard lines; its one measured win is 494 → 490 EU/t on a 20-machine fixture.
-- **D** (each bank beside the machines it feeds): not built. RUK-121 moves the whole power head instead, and only where that pays (below).
+- **D** (each bank beside the machines it feeds): built 2026-12-04 (T-14 W1), below. RUK-121 moved the whole power head first, and only where that pays (below).
 - **E** (RUK-117, RUK-124, RUK-352): built. Each of the 12 standard lines has a loss budget that may only be lowered, and five properties of the loss report are pinned on them.
 
 ### The power head stands where the line loses least (RUK-121)
@@ -133,9 +133,53 @@ Measured on the 12 standard lines (`tests/helpers/power-loss.ts`; loss is `Layou
 | 40 routed | middle | 5×2×44 → 5×3×45 | 22,579 → 4,412 | 18.82 → 3.68 | 132 → 40 |
 | 40 ae2 | middle | 5×1×83 → 5×3×83 | 62,264 → 24,988 | 51.89 → 20.82 | 211 → 151 |
 
+### Each step-down bank stands beside the machines it feeds (T-14 W1, 2026-12-04)
+
+D as designed: for a tier group fed through a bank, that bank stands beside the machines it feeds and the higher tier's
+run is extended along the line to reach it, so the low, lossy tier runs a short way and the higher tier covers the
+length. `besideBanks` (`src/server/layout/internal.ts`):
+
+1. The bank stands in the column of the tier's machine columns nearest their middle, on the side of the spine that
+   holds at least as many of them, one row clear above the tier's machines (`BANK_CLEAR`), facing the head. Its front
+   touches the higher tier's run, its back feeds the tier's own run.
+2. The higher tier's run reaches it along the row above the tier's machines, climbing off the head's anchor row where
+   the two rows differ. Every cell of that feeder is checked free, in the box, and clear of the other tiers before the
+   site is taken; a machine, a port, a reserved air cell or another tier's cable in the way and the bank stays in the head.
+3. From the bank's back the tier is fed where the machines are: one chain along the bank's row to the machine lane,
+   along that lane to the far end of the line, and down there — the low tier's tree fans out from beside the machines
+   instead of from the head. A line with a bank beside its machines therefore has one more transformer, and grows one
+   block of height and no columns.
+4. `buildLocal` lays the line both ways — bank in the head (the line as RUK-121 chose its head) and bank beside the
+   machines — and keeps the beside bank on the same two terms the middle head is kept on: at least `MIDDLE_HEAD_MIN_CUT`
+   (a tenth) less loss, and nothing more left to finish by hand. The choice is per line and deterministic.
+
+Priced honestly, two things had to be true, and are: each bank is charged only the draw of the machines it feeds
+(`Sizing.bankEu`), so a line with two banks no longer prices the whole stage's amps through both; and every cable cell
+of a feeder or drop chain is laid and linked, including the cell at the transformer's own back, so the transformer is
+wired at both faces and the reported loss is what the laid copper loses.
+
+Measured on the 12 standard lines (`tests/helpers/power-loss.ts`), against the same lines with every bank in its head:
+
+| line | bank | footprint | loss EU/t | loss ÷ draw | the tier's worst path |
+|---|---|---|---|---|---|
+| 10 direct, routed, ae2, enderio | head | unchanged | unchanged | 0.84, 0.97, 0.97, 0.84 | unchanged |
+| 20 direct, enderio | head | unchanged | unchanged | 0.97, 0.97 | unchanged |
+| 20 routed, 20 ae2 | beside | 5×2×24 → 5×3×24 | 1,053 → 558 | 1.76 → 0.93 | LV 25 b / 7 V → 17 b / 15 V |
+| 40 direct, 40 enderio | head | unchanged | unchanged | 1.23, 1.23 | unchanged |
+| 40 routed, 40 ae2 | beside | 5×3×45 → 5×4×45 | 4,412 → 2,547 | 3.68 → 2.12 | LV 31 b / 1 V → 30 b / 2 V |
+
+Four lines took the bank beside their machines; the eight others lost too little over their length for the bank's feeder
+to pay for itself, and keep the line exactly as RUK-121 laid it. The `40 ae2` and `20 ae2` budgets had been stale
+ceilings from before the AE2 spacing change, so part of their fall is that work, not this one. The budgets
+(`tests/unit/layout/power-loss.test.ts`) are lowered to the measurements above, rounded up; none rose.
+
 ### Left open
 
-- **The far machines of 20 ae2, 40 routed and 40 ae2 still get 1–2 V.** Their worst LV path is still 30–53 blocks of 1 V-per-block cable. The large transformer counts on these three lines have the same cause: a machine that gets 1 V draws one amp for every EU/t it needs. This stays with RUK-351. Fixing it needs feeding beside the machines (D) or a shorter line.
+- **The far machines of 40 routed and 40 ae2 still get 2 V.** Feeding beside the machines (D) halved these two lines'
+  loss and lifted the 20-machine lines' far machines from 7 V to 15 V, but on the 40-machine lines the bank's drop chain
+  still runs the length of half the line: the worst LV path is 30 blocks of 1 V-per-block cable. The large transformer
+  counts on these lines have the same cause: a machine that gets 2 V draws one amp for every EU/t it needs. This stays
+  with RUK-351; cutting it further needs a shorter line (the shape work above), not another place to stand the bank.
 - **A middle head's bank uses one side of the spine.** Letting it use both (4 rows instead of 2) would let more lines switch.
 - **The choice sees only the line's own loss.** Where the hookup is hard to route, a middle head's hookup can fail where the west head's routes: on the 48-machine ae2 line, too long for the harness's ground, the middle head's power hookup gets `no_path`. A follow-up could lay the west line again when that happens.
 - **Layout time.** A line of 4 or more units is laid up to five times in its own grid instead of once. The three 450–600-layout stress tests in `layout.test.ts` took under 2 s each in the final runs.

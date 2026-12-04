@@ -14,7 +14,8 @@ import { lossLine, measureLoss, overlaps, SUPPLY_TIER, tierContacts } from '../.
 // Lowered 2026-12-04 (T-14 W1) on the four long lines that took a step-down bank beside the machines it feeds (design D,
 // 2026-10-27 line-power-loss design): 20 routed and 20 ae2 1.76 → 0.93, 40 routed and 40 ae2 3.68 → 2.13. The 10-machine
 // lines and the direct and EnderIO lines lose too little over their length for a bank beside the machines to pay for its
-// own feeder, so they keep the banks in their head.
+// own feeder, so they keep the banks in their head. 10 ae2's 1.63 was a ceiling left over from before the AE2 spacing
+// change and the head fallback: the line measures 0.97 today, and no bank moved.
 const BUDGET: Readonly<Record<string, number>> = {
   '10 direct': 0.84, '10 routed': 0.97, '10 ae2': 0.97, '10 enderio': 0.84,
   '20 direct': 0.97, '20 routed': 0.93, '20 ae2': 0.93, '20 enderio': 0.97,
