@@ -12,8 +12,8 @@ import type { CandidateGraph, LpRecipe } from './candidates.ts';
 import {
   boughtGoods, describeStep, machineWarnings, ownedPools, pickStepMachines, reusedOf, stepLine, type PickedRecipe, type StepLine, type StepSize,
 } from './machines.ts';
-import { compareMachineId, isPseudoMachineId, type MachineId } from '../../shared/ids.ts';
-import { machineOf } from '../pack/lookup.ts';
+import { compareMachineId, type MachineId } from '../../shared/ids.ts';
+import { machineOf, needsNoBuildId } from '../pack/lookup.ts';
 import { solveLp, type LpRow } from './lp.ts';
 import type { BuildModel, OwnedPools } from './machine-options.ts';
 import { BEYOND_STOCK_FACTOR, stockShare, type Solution, type SolveOptions } from './solve.ts';
@@ -379,11 +379,11 @@ export async function makeN(
     // A batch of machines that take no time at all has nothing to spread over; it reads 0 rather than NaN.
     const runsPerSecond = totalSeconds > 0 ? p.runs / totalSeconds : 0;
     const utilization = totalSeconds > 0 ? workTicks(p) / TICKS_PER_SECOND / (count * totalSeconds) : 0;
-    const warnings = machineWarnings(p.lp, p.pick, runsPerSecond);
+    const warnings = machineWarnings(p.lp, p.pick, runsPerSecond, p.recipe);
     const others = (stepsOfType.get(p.pick.id) ?? []).filter((stepId) => stepId !== p.id);
     // Hand-crafting, a crafting table or a furnace has no circuit or mold to swap; an Auto Workbench is switched by
     // setting its 3x3 crafting grid (controller ruling 177).
-    if (others.length > 0 && !isPseudoMachineId(p.pick.id)) {
+    if (others.length > 0 && !needsNoBuildId(pack, p.pick.id)) {
       const swap = isAutoWorkbench(machineOf(pack, p.pick.id)) ? 'set its crafting grid between batches' : 'swap circuits/molds between batches';
       warnings.push(`Shares machines with ${others.join(', ')} — ${swap}`);
     }
@@ -401,7 +401,7 @@ export async function makeN(
   });
 
   const addedMachines = [...stepsOfType.keys()]
-    .filter((id) => ownedOf(id) === 0 && !isPseudoMachineId(id))
+    .filter((id) => ownedOf(id) === 0 && !needsNoBuildId(pack, id))
     .sort(compareMachineId)
     .map((id) => ({ id, count: 1 }));
   return { steps, buys: whole.buys, leftovers: whole.leftovers, totalSeconds, addedMachines, short: whole.short };
