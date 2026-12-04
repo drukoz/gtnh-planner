@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { routeInternal, fluidNets, headWidthFor, runX, supplyRunLoss, parallelRunParts } from '../../../src/server/layout/internal.ts';
+import { routeInternal, fluidNets, headWidthFor, runX, supplyRunLoss } from '../../../src/server/layout/internal.ts';
 import { unitsFromPlan, placeUnits, type LocalBlock, type Unit } from '../../../src/server/layout/arrange.ts';
 import { hookupAllowanceVolts, tierGroups, transformerStages, deliveredVolts } from '../../../src/server/layout/power.ts';
 import { resolveParts } from '../../../src/server/layout/parts.ts';
@@ -54,17 +54,18 @@ describe('internal routing', () => {
     expect([0, 1, 2, 3, 4].map((z) => at([0, 0, z])[0]!.block.mteId)).toEqual(Array(5).fill(IDS.ANNEALED_2X));
     // final review I4: each macerator is 4 tin cables from the bank, gets 28 V and so draws 2 A: 4 A on the LV run
     expect([0, 1, 2, 3, 4].map((z) => at([2, 0, z])[0]!.block.mteId)).toEqual(Array(5).fill(IDS.TIN_4X));
-    // RUK-115: the landing cells are the whole x = 0 run column plus the supply tier's tree cells on the boundary (z = 0 and the top layer y = 2)
-    expect(r.supplyRun).toEqual([[0, 0, 0], [0, 0, 1], [0, 0, 2], [0, 0, 3], [0, 0, 4], [0, 1, 0], [0, 2, 0], [1, 2, 0], [2, 2, 0], [3, 2, 0], [4, 2, 0],
-      [5, 0, 0], [5, 1, 0], [5, 2, 0]]);
+    // RUK-115: the landing cells are the whole x = 0 run column, the parallel run stacked on it, plus the supply
+    // tier's tree cells on the boundary (z = 0 and the top layer y = 2)
+    expect(r.supplyRun).toEqual([[0, 0, 0], [0, 0, 1], [0, 0, 2], [0, 0, 3], [0, 0, 4], [0, 1, 0], [0, 1, 1], [0, 1, 2], [0, 1, 3], [0, 1, 4],
+      [0, 2, 0], [1, 2, 0], [2, 2, 0], [3, 2, 0], [4, 2, 0], [5, 0, 0], [5, 1, 0], [5, 2, 0]]);
     expect(r.cables.map((c) => [c.tier, c.cable.mteId])).toEqual([[2, IDS.ANNEALED_2X], [1, IDS.TIN_4X]]);
-    // the MV run needs 2 parallel 2x Annealed lines (its cable_amps warning), so the build list prices one extra run
-    expect(r.cables.map((c) => [c.tier, c.cells, c.runs])).toEqual([[2, 14, 2], [1, 7, 1]]);
-    expect(parallelRunParts(r.cables)).toEqual([{ key: 'gregtech:gt.blockmachines@1387', amount: 14, why: 'power run (2 parallel)', group: 'power' }]);
-    // the assembler gets 114 V from the supply run's far end (2 A) and the bank takes 2 A for its 4 A out: no MV cable of the pack carries 4 A
+    // the MV run carries its 4 A on 2 parallel 2x Annealed lines the layout lays in the box (run and stack at x 0,
+    // tree along y 2), so it no longer warns; `cells` counts every cable block laid
+    expect(r.cables.map((c) => [c.tier, c.cells, c.runs])).toEqual([[2, 18, 2], [1, 7, 1]]);
+    // the assembler gets 114 V from the supply run's far end (2 A) and the bank takes 2 A for its 4 A out: 2 A on each
+    // of the two MV runs, which the 2 A cable carries
     expect(r.stages).toMatchObject({ supplyAmps: 4, stages: [{ fromTier: 2, toTier: 1, count: 1, ampsIn: 2, ampsOut: 4 }] });
     expect(r.warnings).toEqual([
-      { code: 'cable_amps', text: 'No cable carries 4 A at MV: run 2 parallel 2x Annealed Copper Cable lines' },
       { code: 'cable_loss_high', text: `The LV wiring inside the line loses 4 of 32 V over 4 blocks of 4x Tin Cable — about 16 EU/t. ${LV_REMEDY}` },
     ]);
     expect(tierContacts(r.blocks, r.cables, placement)).toEqual([]);
@@ -187,8 +188,10 @@ describe('internal routing edge cases', () => {
   });
 
   it("lays a pipe walled in by a higher tier's cable one block over the cable", () => {
-    // the LV extractor stands next to the head and the MV assemblers behind it in both rows, so the MV tree crosses the
-    // spine one block up between them (x 4); with the spine taken (stones for the logistics) the pipe can only go over it
+    // the LV extractor stands next to the head and the MV assemblers behind it in both rows; the stones take the
+    // spine (for the logistics). The 240 EU/t of assemblers push the MV run over its 2 A cable, so the layout stacks
+    // a parallel run on the x 0 run column and lanes the MV tree along y 2; the pipe threads the y 1 row between
+    // them, one block under the tree
     const plan = makePlan([
       { id: 'a', mteId: IDS.EXTRACTOR, count: 1, euPerTick: 24, outputs: [['fluid:molten.iron', 144]] },
       { id: 'b', mteId: IDS.ASSEMBLER, count: 1, tier: 2, euPerTick: 120 },
@@ -199,12 +202,16 @@ describe('internal routing edge cases', () => {
     const pack = layoutPack();
     const { placement, r } = route(pack, plan, 2, [3, 4, 5, 6].map((x) => stone([x, 0, 2])));
     expect(placement.units.map((u) => [u.stepId, u.row, u.at[0]])).toEqual([['a', 'N', 3], ['b', 'S', 4], ['c', 'N', 5]]);
-    expect([0, 1, 2, 3, 4].map((z) => blockAt(r, [4, 1, z])?.label)).toEqual(Array(5).fill('2x Annealed Copper Cable'));
-    // up from the extractor, over the cable at y 2 and down into the far assembler
+    // the parallel MV run fills the run column one above the main one, and its tree lanes along y 2
+    expect([0, 1, 2, 3, 4].map((z) => blockAt(r, [0, 1, z])?.label)).toEqual(Array(5).fill('2x Annealed Copper Cable'));
+    expect([0, 1, 2, 3, 4].map((z) => blockAt(r, [4, 1, z])?.label)).toEqual([undefined, 'Small Bronze Fluid Pipe (Molten Iron)', undefined, undefined, '2x Annealed Copper Cable']);
+    // straight from the extractor's port to the far assembler, one row under the tree it threads
     expect(r.blocks.filter((b) => b.role === 'pipe').map((b) => [posKey(b.pos), b.connections]))
-      .toEqual([['3,1,1', 1 | 2], ['3,2,1', 1 | 32], ['4,2,1', 16 | 32], ['5,1,1', 1 | 2], ['5,2,1', 1 | 16]]);
-    expect(r.fluidPipes.map((f) => [f.key, f.cells])).toEqual([['fluid:molten.iron', 5]]);
+      .toEqual([['3,1,1', 1 | 32], ['4,1,1', 16 | 32], ['5,1,1', 1 | 16]]);
+    expect(r.fluidPipes.map((f) => [f.key, f.cells])).toEqual([['fluid:molten.iron', 3]]);
     expect(r.warnings.map((w) => w.code)).not.toContain('route_failed');
+    expect(r.warnings.map((w) => w.code)).not.toContain('cable_amps');
+    expect(placement.units.map((u) => reachesRun(r.blocks, u.ports.power!, runX(2, u.tier)))).toEqual([true, true, true]);
   });
 
   it('lays a second fluid that enters the line above the first, even over the units', () => {

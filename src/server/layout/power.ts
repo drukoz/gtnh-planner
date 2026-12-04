@@ -115,7 +115,11 @@ export function bankLossEUt(stages: readonly Stage[]): number {
   return stages.reduce((sum, s) => sum + s.ampsOut * emitterLoss(s.toTier), 0);
 }
 
-/** EU/t a cable run loses: every amp loses `lossPerBlock` volts per block (gt-mechanics §3.3). */
+/**
+ * EU/t a cable run loses: every amp loses `lossPerBlock` volts per block (gt-mechanics §3.3). `amps` is the amps one
+ * run carries — a tier laid in several parallel runs splits its amps evenly over them, so each run is priced on its
+ * own share and what the line loses is the sum over the runs it really lays.
+ */
 export function lineLossEUt(amps: number, blocks: number, lossPerBlock: number): number {
   return amps * blocks * lossPerBlock;
 }

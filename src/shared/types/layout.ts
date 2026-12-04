@@ -154,6 +154,8 @@ export interface TierLoss {
   cable: string;
   /** Volts a packet loses per cable block it crosses. */
   lossPerBlock: number;
+  /** How many parallel runs of the cable the line laid for the tier: the amps split evenly over them, and each run's loss counts only its share. */
+  runs: number;
   /** The most cable blocks between where the tier's power enters and its farthest consumer. */
   worstBlocks: number;
   /** The volts the farthest consumer's packets reach it with. */
