@@ -24,7 +24,9 @@ const HEADS: Array<{ n: number; mode: LogisticsMode; middle: boolean }> = [
   { n: 10, mode: 'enderio', middle: false },
   { n: 20, mode: 'direct', middle: false },
   { n: 20, mode: 'routed', middle: false },
-  { n: 20, mode: 'ae2', middle: true },
+  // T-16 W3: packing AE2's single blocks one column apart leaves the 20-machine line 24 columns, whose transformer bank
+  // needs more transformers than a middle head's one-sided bank fits, so RUK-509's guard keeps the west head
+  { n: 20, mode: 'ae2', middle: false },
   { n: 20, mode: 'enderio', middle: false },
   { n: 40, mode: 'direct', middle: true },
   { n: 40, mode: 'routed', middle: true },

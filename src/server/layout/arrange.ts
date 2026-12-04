@@ -1056,12 +1056,25 @@ function flipSide(side: number): number {
 interface PlacedSlot { u: Unit; row: Row; x: number }
 
 /**
+ * The port spacing one unit needs (the gap to every earlier unit's ports, `portSpacing` being the mode's widest):
+ * a unit as wide as its item port (`size[0] === 1`: a singleblock) needs only `portSpacing` up to 1, because its machine
+ * fills the one row cell behind its port, so a port in the next column is diagonally behind the neighbour's machine and
+ * touches nothing of it. Anything wider (a multiblock, a unit standing off the spine) keeps the mode's spacing: its
+ * machine blocks run along the row past its port, and in AE2 the full-block ME Interface in the neighbour's port cell
+ * stands face to face with them (see `PORT_SPACING`).
+ */
+function unitSpacing(u: Unit, portSpacing: 0 | 1 | 2): 0 | 1 | 2 {
+  return u.size[0] === 1 ? Math.min(portSpacing, 1) as 0 | 1 | 2 : portSpacing;
+}
+
+/**
  * One side of the power head: `ordered` units placed in local columns from 0 outward (local 0 touches the head), in the
  * row's own z with the spine at 0. `headTier` is the feed tier of the head face they start beside (its run column): a
  * unit fed at another tier keeps a column away, so cables of two tiers never have to touch (spec §3.5). Each unit goes
  * to the shorter row (N on a tie), one column apart from a multiblock neighbour, and moves on until its item ports are
- * `portSpacing` cells apart from every earlier unit's (0: may share; 1: own cell; 2: not even neighbouring) and every
- * cell it keeps beside its columns (a side port, a muffler's air) is free.
+ * `portSpacing` cells apart from every earlier unit's (0: may share; 1: own cell; 2: not even neighbouring; a unit as
+ * wide as its port asks only 1, `unitSpacing`) and every cell it keeps beside its columns (a side port, a muffler's air)
+ * is free.
  */
 function placeSide(ordered: readonly Unit[], opts: {
   portSpacing: 0 | 1 | 2; feedTier: (u: Unit) => number | null; headTier: number | null; supplyTier?: number;
@@ -1071,11 +1084,9 @@ function placeSide(ordered: readonly Unit[], opts: {
   const previous: Record<Row, Unit | null> = { N: null, S: null };
   /** The feed tier the next unit of a row stands beside: the head's run, the previous unit's, or none (a steam unit). */
   const besideTier: Record<Row, number | null> = { N: headTier, S: headTier };
-  const claimed = new Set<number>();
-  const near = (px: number) => {
-    for (let d = -(portSpacing - 1); d <= portSpacing - 1; d++) if (claimed.has(px + d)) return true;
-    return false;
-  };
+  /** Every port cell claimed so far, with the spacing its unit asks for (`unitSpacing`). */
+  const claimed: Array<{ x: number; spacing: 0 | 1 | 2 }> = [];
+  const near = (px: number, spacing: 0 | 1 | 2) => claimed.some((c) => Math.abs(px - c.x) < Math.max(spacing, c.spacing));
   // item ports lie on the spine's column, so their x does not depend on where the spine ends up
   const portXs = (u: Unit, row: Row, x: number) => unitPorts(u, row, x, 0).items.map((p) => p[0]);
   // the cells beside a unit's columns it keeps (side ports, a muffler's air), in the row's own z (spine at 0)
@@ -1097,8 +1108,9 @@ function placeSide(ordered: readonly Unit[], opts: {
     const besideHead = before === null && u.manual !== undefined && supplyTier !== undefined;
     let x = cursor[row] + ((before !== null && (u.multiblock || before.multiblock)) || otherTier || besideHead ? 1 : 0);
     // a port or air cell beside the unit stays off the power head and off the cells its neighbour keeps
-    while ((portSpacing > 0 && portXs(u, row, x).some(near)) || !fits(u, row, x) || !clear(u, row, x)) x += 1;
-    for (const px of portXs(u, row, x)) claimed.add(px);
+    const spacing = unitSpacing(u, portSpacing);
+    while ((portSpacing > 0 && portXs(u, row, x).some((px) => near(px, spacing))) || !fits(u, row, x) || !clear(u, row, x)) x += 1;
+    for (const px of portXs(u, row, x)) claimed.push({ x: px, spacing });
     cursor[row] = x + u.size[0];
     const own = beside(u, row, x);
     kept[row] = new Set(own.map(posKey));
