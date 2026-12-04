@@ -10,6 +10,7 @@ import { exportDirFor } from '../config.ts';
 import { planForProject } from '../http/routes/projects.ts';
 import { worldService } from '../http/routes/world.ts';
 import { allMachines } from '../pack/lookup.ts';
+import { packCacheKey } from '../pack/profiles.ts';
 import { expandBomLines, fromSeedBank, partName, seedBankKeys, type BomMake } from '../planner/bom.ts';
 import { bomBuildCost } from '../planner/build-cost.ts';
 import type { DiskCache } from '../planner/disk-cache.ts';
@@ -123,7 +124,9 @@ export function layoutParts(pack: Pack, layout: Layout): BomLine[] {
 }
 
 /**
- * The plan cache key of `plan` in `project`'s scan and base (architecture §11.8), then `x:<plan.crossHash>` when the
+ * The plan cache key of `plan` in `project`'s scan and base (architecture §11.8; its pack element carries the hash of
+ * the mod profiles the plan's pack was loaded with, `packCacheKey`, so an edited profile lays the line out again), then
+ * `x:<plan.crossHash>` when the
  * plan read other projects' summaries (add-on 17, §11.45 (4): a plan made again because what it read changed, under the
  * same settings hash, is laid out again), then the placement as `<x>,<y>,<z>@<rotation>` ('-' without one).
  */
@@ -131,7 +134,7 @@ export function layoutKey(plan: Plan, project: Project): string {
   const { scanId, baseId } = project.world;
   const { placement } = project;
   const read = plan.crossHash === undefined ? '' : `|x:${plan.crossHash}`;
-  return `${planCacheKey(plan.settingsHash, plan.exportId, scanId, baseId)}${read}|${placement ? `${placement.origin.join(',')}@${placement.rotation}` : '-'}`;
+  return `${planCacheKey(plan.settingsHash, packCacheKey(plan.exportId, plan.profilesHash), scanId, baseId)}${read}|${placement ? `${placement.origin.join(',')}@${placement.rotation}` : '-'}`;
 }
 
 /**

@@ -2,7 +2,10 @@
 // their plan cache key (`plans/`), the lines' goods by their plan key (`goods/`), and what finishing each plan with its
 // layout worked out by its layout key (`finished/`), each a `diskCache` under the code's version (`codeVersion`), so a
 // restarted server answers what the last one worked out, and a pulled change never serves what older code made. Only
-// `main.ts` opens it (`app.services.planStore`); without it, every result is kept in memory only, as before.
+// `main.ts` opens it (`app.services.planStore`); without it, every result is kept in memory only, as before. The pack
+// element of the keys of `plans`, `goods` and `finished` is `pack/profiles.ts`'s `packCacheKey`: the export id and the hash
+// of the mod profiles that pack was loaded with, so a profile the group edits (and with it a recipe's duration and
+// energy) misses everything the old rates produced (task N3).
 
 import { readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';

@@ -2,7 +2,7 @@
 // renamed or reshaped. Pure TypeScript shared by server and browser: nothing from node:* may be imported here.
 
 import type { StuffKey } from '../keys.ts';
-import type { BlockRef, Capability, DimensionInfo, PackManifest, RecipeSource } from './pack.ts';
+import type { BlockRef, Capability, DimensionInfo, ModProfile, PackManifest, RecipeSource } from './pack.ts';
 import type { PlanObjective, PlanSettings } from './plan.ts';
 import type { ProjectOp } from './project.ts';
 
@@ -27,6 +27,16 @@ export interface PackInfo {
    */
   machines?: Array<{ mteId: number; name: string; tier?: number }>;
 }
+
+// optional additions (multi-mod phase 2, the mod profiles, task N3)
+/**
+ * `GET /api/mod-profiles`: every profile file of the group's `data/mod-profiles/` that read well, by ns, and what reading
+ * the folder warned — a file it skipped whole, a key the format has no place for, an entry of a name this pack does not
+ * have. The warnings of the pack that is loaded now are the pack route's (`/api/pack`).
+ */
+export interface ModProfilesInfo { profiles: ModProfile[]; warnings: string[] }
+/** `PUT /api/mod-profiles/:ns`: the profile as it was written, and what checking it warned. */
+export interface ModProfileSaved { ns: string; profile: ModProfile; warnings: string[] }
 
 /** One recipe as the item browser shows it; an ingredient with alternatives shows its first option. */
 export interface RecipeSummary {

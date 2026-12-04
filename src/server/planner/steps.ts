@@ -7,11 +7,11 @@ import { withArticle } from '../../shared/format.ts';
 import { tierName } from '../../shared/gt/tiers.ts';
 import { isFluidKey, parseItemKey, type StuffKey } from '../../shared/keys.ts';
 import { joinNames } from '../../shared/layout/format.ts';
-import { isPseudoMachineId, machineIdOf, type MachineId } from '../../shared/ids.ts';
+import { machineIdOf, type MachineId } from '../../shared/ids.ts';
 import { machineGroups } from '../../shared/plan/pools.ts';
 import type { Pack } from '../../shared/types/pack.ts';
 import type { BomLine, BuildStep, LogisticsMode, PlanSettings, PlanStep, PowerSummary } from '../../shared/types/plan.ts';
-import { machineByMteId } from '../pack/lookup.ts';
+import { machineByMteId, needsNoBuildId } from '../pack/lookup.ts';
 import { PROGRAMMED_CIRCUIT_ID } from '../pack/recipes.ts';
 import { cleanroomMachine, partName, stepOneOffs, stepProductName, stepTools, type Bom, type BomMake } from './bom.ts';
 import { structureParts } from './build-cost.ts';
@@ -51,13 +51,14 @@ function isProgrammedCircuit(key: StuffKey): boolean {
 }
 
 /**
- * The real machines of the steps per type, in step order: how many are new and how many the group already owns. New
+ * The real machines of the steps per type, in step order: how many are new and how many the group already owns. A step by
+ * hand, on a pseudo machine or on a loader placeholder (`needsNoBuildId`) has no machine to place, so it names none. New
  * machines: rate steps each have their own, a sharing pool's once (`machineGroups`, from its first step); Make N steps
  * of one type share theirs (make-n.ts), counted at its first step. Owned ones (plan 12): a type's distinct owned units
  * (`reused.units`, and those of `reused.others`, so an owned machine of another tier is named too), plus `owned` of the
  * steps that list no units (rate: each such step's; Make N: the type's first step's).
  */
-function machinesToPlace(steps: readonly PlanStep[], makeN: boolean): Array<{ name: string; added: number; reused: number }> {
+function machinesToPlace(pack: Pack, steps: readonly PlanStep[], makeN: boolean): Array<{ name: string; added: number; reused: number }> {
   const types = new Map<MachineId, { name: string; added: number; owned: number; units: Set<number> }>();
   const typeOf = (id: MachineId, name: string): { name: string; added: number; owned: number; units: Set<number> } => {
     let type = types.get(id);
@@ -69,7 +70,7 @@ function machinesToPlace(steps: readonly PlanStep[], makeN: boolean): Array<{ na
   for (const step of steps) {
     const id = machineIdOf(step.machine);
     const { name } = step.machine;
-    if (step.handCraft || isPseudoMachineId(id)) continue;
+    if (step.handCraft || needsNoBuildId(pack, id)) continue;
     const first = !seen.has(id);
     seen.add(id);
     const type = typeOf(id, name);
@@ -87,8 +88,8 @@ function machinesToPlace(steps: readonly PlanStep[], makeN: boolean): Array<{ na
 }
 
 /** `Place the machines: <new ones>; reuse your <owned ones>`, or null when the line has no real machine. */
-function placeText(steps: readonly PlanStep[], makeN: boolean): string | null {
-  const types = machinesToPlace(steps, makeN);
+function placeText(pack: Pack, steps: readonly PlanStep[], makeN: boolean): string | null {
+  const types = machinesToPlace(pack, steps, makeN);
   const added = types.filter((t) => t.added > 0).map((t) => `${amountText(t.added)}× ${t.name}`);
   const reused = types.filter((t) => t.reused > 0).map((t) => `${amountText(t.reused)}× ${t.name}`);
   const parts = [...(added.length > 0 ? [added.join(', ')] : []), ...(reused.length > 0 ? [`reuse your ${reused.join(', ')}`] : [])];
@@ -343,7 +344,7 @@ export function buildSteps(
   // The build's parts (architecture §11 entry 41 (5)): gather, then one step per part, inputs first, batched by machine.
   for (const s of partSteps(pack, { steps, bom, tier: input.tier, ...(avoid === undefined ? {} : { avoid }) })) add(s.id, s.kind, s.text);
 
-  const place = placeText(steps, makeN);
+  const place = placeText(pack, steps, makeN);
   if (place !== null) add('place', 'place', place);
   if (power.peakEUt > 0) {
     add('power', 'power', `Connect power: up to ${amountText(power.peakEUt)} EU/t at ${tierName(power.voltageTier)} — never feed a machine more than its tier's voltage`);

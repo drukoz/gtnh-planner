@@ -18,14 +18,14 @@
 
 import { createHash } from 'node:crypto';
 import { tierName, V } from '../../shared/gt/tiers.ts';
-import { compareMachineId, isPseudoMachineId, legacyMteId } from '../../shared/ids.ts';
+import { compareMachineId, legacyMteId } from '../../shared/ids.ts';
 import { isFluidKey, itemKey, type StuffKey } from '../../shared/keys.ts';
 import { defaultSettings } from '../../shared/project/apply-op.ts';
 import type { Machine, Pack, Recipe } from '../../shared/types/pack.ts';
 import type { HatchKind } from '../../shared/types/layout.ts';
 import type { BomLine, PlanContext, PlanSettings } from '../../shared/types/plan.ts';
 import { COVER_RATES, resolveParts } from '../layout/parts.ts';
-import { allMachineIds, allMachines, machineByMteId, machineOf } from '../pack/lookup.ts';
+import { allMachineIds, allMachines, machineByMteId, machineOf, needsNoBuild } from '../pack/lookup.ts';
 // GT's structure rules the layout lays a multiblock's hatches by (entries 47 and 49 (3): `hatchRulesOf`, which reads
 // only the machine and its export), read here so a multiblock's build holds the hatches its layout lays
 import { hatchRulesOf, KIND_CLASS, ruleNeeds, rulePower, ruleTakes, type HatchRule, type HatchSource } from '../layout/hatch-rules.ts';
@@ -611,14 +611,14 @@ function laidRules(pack: Pack, m: Machine): LaidRules {
  * The keys to price for building `machines` (`itemPrices`): each machine's item and, for a multiblock, its structure
  * parts (`structureParts`), the item of every hatch of the `HATCH_CLASSES` and the lowest hatch of each other class its
  * hatch rules may lay (`laidRules`: a steam multiblock's buses and steam hatch, what its structure check needs), which
- * `hatchSet` may add; sorted, without repeats. A pseudo machine (crafting table, furnace) has no build cost, so its item
- * is left out.
+ * `hatchSet` may add; sorted, without repeats. A machine with nothing to build (`needsNoBuild`: a pseudo one, a loader
+ * placeholder) has no build cost, so its item is left out.
  */
 export function buildKeys(pack: Pack, machines: readonly Machine[]): StuffKey[] {
   const keys = new Set<StuffKey>();
   let multiblock = false;
   for (const m of machines) {
-    if (isPseudoMachineId(m.id)) continue;
+    if (needsNoBuild(m)) continue;
     keys.add(m.itemKey);
     if (m.kind !== 'multiblock') continue;
     multiblock = true;
@@ -671,11 +671,11 @@ function billOf(pack: Pack, m: Machine, use: MachineUse | undefined): Array<[Stu
  * The raw material to build one `m` (`sig9`): its item for a singleblock (any machine that is no multiblock); for a
  * multiblock its controller and structure, plus with `use` the hatches it needs to run less the casings they stand on
  * (`billOf`), so each hatch tier of a multiblock costs what its energy hatch costs. Every machine option and plan step
- * passes `use`; the cleanroom alone goes without. Null for `undefined`, a pseudo machine (crafting table, furnace, hand)
- * and a machine any of whose parts is priced Infinity (`machineGap` says why).
+ * passes `use`; the cleanroom alone goes without. Null for `undefined`, a machine with nothing to build (`needsNoBuild`:
+ * a pseudo one, a loader placeholder) and a machine any of whose parts is priced Infinity (`machineGap` says why).
  */
 export function machineBuildCost(pack: Pack, prices: ItemPrices, m: Machine | undefined, use?: MachineUse): number | null {
-  if (m === undefined || isPseudoMachineId(m.id)) return null;
+  if (m === undefined || needsNoBuild(m)) return null;
   let total = 0;
   for (const [key, n] of billOf(pack, m, use)) {
     const each = prices.cost(key);
@@ -686,13 +686,13 @@ export function machineBuildCost(pack: Pack, prices: ItemPrices, m: Machine | un
 }
 
 /**
- * Why `m` has no build cost (controller ruling OQ5): null when `machineBuildCost` is a number, `m` is undefined or a
- * pseudo machine; else the gap of its item when that is unpriced, else that of its first unpriced part by key (structure
- * parts, then with `use` its hatch set), a part's `no-recipe` reading as `unavailable` of that part (the machine needs a
+ * Why `m` has no build cost (controller ruling OQ5): null when `machineBuildCost` is a number, `m` is undefined or has
+ * nothing to build (`needsNoBuild`); else the gap of its item when that is unpriced, else that of its first unpriced
+ * part by key (structure parts, then with `use` its hatch set), a part's `no-recipe` reading as `unavailable` of that part (the machine needs a
  * part nothing makes).
  */
 export function machineGap(pack: Pack, prices: ItemPrices, m: Machine | undefined, use?: MachineUse): PriceGap | null {
-  if (m === undefined || isPseudoMachineId(m.id) || machineBuildCost(pack, prices, m, use) !== null) return null;
+  if (m === undefined || needsNoBuild(m) || machineBuildCost(pack, prices, m, use) !== null) return null;
   const own = prices.gap(m.itemKey);
   if (own !== undefined) return own;
   const parts = [...structureParts(pack, m).keys()].sort(byString);

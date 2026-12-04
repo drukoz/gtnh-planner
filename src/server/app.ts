@@ -3,7 +3,7 @@
 // planner hooks).
 
 import { join } from 'node:path';
-import { activeExportDir, type AppConfig } from './config.ts';
+import { activeExportDir, modProfilesDir, type AppConfig } from './config.ts';
 import { openDb, type Db } from './db/db.ts';
 import { ExportJobs } from './export/jobs.ts';
 import { HttpError } from './http/router.ts';
@@ -39,12 +39,18 @@ export interface AppContext {
   pack(): Promise<Pack>;
   /** The export jobs of this server, one at a time; a finished one activates its export without a restart (U1a). */
   exportJobs: ExportJobs;
+  /**
+   * Forgets the loaded pack, so the next `pack()` reads the active export and the mod profiles of `data/mod-profiles/`
+   * again (multi-mod phase 2 task N3: the `PUT /api/mod-profiles/:ns` route calls it after it writes a profile). A load
+   * already under way is not stopped: whoever awaits it gets the pack it was loading.
+   */
+  reloadPack(): void;
   /** Plans 3–5 register e.g. services.assets, services.world, services.layout, and the planner hooks. */
   services: AppServices;
 }
 
 export interface AppDeps {
-  loadPack?: (exportDir: string) => Promise<Pack>;
+  loadPack?: (exportDir: string, profilesDir?: string) => Promise<Pack>;
   /** The clock of project timestamps. */
   now?: () => Date;
 }
@@ -53,9 +59,10 @@ export interface AppDeps {
  * Opens `<dataDir>/planner.sqlite` and wires the store, the hub and the export jobs. Projects stored before the current
  * settings defaults are brought to them first, as recorded 'Planner update' ops (`ProjectStore.migrateSettings`), before
  * anything can read or plan them. `pack()` loads the active export on first use and again only when
- * `config.activeExportId` changes; callers that arrive while it loads share that load, and a load that fails is forgotten
- * so the next call tries again. The jobs write that same `config` object when they activate an export (U1a), which is
- * what makes a new export take effect without a restart.
+ * `config.activeExportId` changes (or `reloadPack()` is called); callers that arrive while it loads share that load, and a
+ * load that fails is forgotten so the next call tries again. Every load applies the group's mod profiles of
+ * `<dataDir>/mod-profiles/` (pack/profiles.ts). The jobs write that same `config` object when they activate an export
+ * (U1a), which is what makes a new export take effect without a restart.
  */
 export function createApp(config: AppConfig, deps: AppDeps = {}): AppContext {
   const load = deps.loadPack ?? loadPack;
@@ -71,7 +78,7 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): AppContext {
       return Promise.reject(new HttpError(503, 'no-export', 'No recipe export yet — run npm run export'));
     }
     if (loaded?.exportId === exportId) return loaded.pack;
-    const entry = { exportId, pack: Promise.resolve().then(() => load(activeExportDir(config))) };
+    const entry = { exportId, pack: Promise.resolve().then(() => load(activeExportDir(config), modProfilesDir(config))) };
     loaded = entry;
     entry.pack.catch(() => {
       if (loaded === entry) loaded = null;
@@ -85,6 +92,9 @@ export function createApp(config: AppConfig, deps: AppDeps = {}): AppContext {
     projects,
     sse: new SseHub(),
     pack,
+    reloadPack(): void {
+      loaded = null;
+    },
     // The jobs write this config and data/config.json and then drop the assets the old export fed (U1a), so the pack
     // reloads through `pack()` above and the textures through the service's `assetsReset`.
     exportJobs: new ExportJobs({ config, resetAssets: () => services.assetsReset?.() }),

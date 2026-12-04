@@ -1,11 +1,16 @@
 // The loaded pack for the browser (architecture §7, §11.6, §11.43(f)): what it holds (with the materials an avoid list
 // can name and the machines the "Machines we have" list can), item and fluid search, the recipes that make or use one
-// item or fluid, and the names of many at once.
+// item or fluid, the names of many at once, and (multi-mod phase 2, task N3) the group's mod profiles of
+// `data/mod-profiles/`, read and written.
 
 import type { IncomingMessage } from 'node:http';
 import type { AppContext } from '../../app.ts';
+import { modProfilesDir } from '../../config.ts';
 import { tableItemCount } from '../../pack/crops.ts';
 import { allMachineIds, machineOf, machinesForMap } from '../../pack/lookup.ts';
+import {
+  PROFILE_NS, ProfileError, checkProfile, readProfiles, writeProfile,
+} from '../../pack/profiles.ts';
 import { searchPack } from '../../pack/search.ts';
 import { avoidableMaterials } from '../../planner/basis.ts';
 import { EXCLUSION_RULES } from '../../planner/candidates.ts';
@@ -13,8 +18,8 @@ import { HttpError, readJson, sendJson, type Route } from '../router.ts';
 import { keyList } from './assets.ts';
 import { compareMachineId } from '../../../shared/ids.ts';
 import { recipeTier } from '../../../shared/gt/tiers.ts';
-import type { PackInfo, RecipeSummary, StuffInfo } from '../../../shared/types/api.ts';
-import type { Machine, Pack, Recipe } from '../../../shared/types/pack.ts';
+import type { ModProfileSaved, ModProfilesInfo, PackInfo, RecipeSummary, StuffInfo } from '../../../shared/types/api.ts';
+import type { Machine, ModProfile, Pack, Recipe } from '../../../shared/types/pack.ts';
 
 const MAX_RECIPES_PER_SIDE = 50;
 const DEFAULT_SEARCH_LIMIT = 20;
@@ -133,6 +138,37 @@ export function packRoutes(app: AppContext): Route[] {
         const pack = await app.pack();
         const keys = keyList(await readJson<unknown>(req), 'keys', 'keys');
         sendJson(res, 200, keys.map((key) => (pack.items.has(key) || pack.fluids.has(key) ? pack.nameOf(key) : null)));
+      },
+    },
+    {
+      // The group's mod profiles (task N3): every file of `data/mod-profiles/` that read well, by ns, with what reading
+      // the folder warned. It reads no pack, so it answers before there is an export.
+      method: 'GET', path: '/api/mod-profiles',
+      handler: async (_req, res) => {
+        const warnings: string[] = [];
+        const profiles = await readProfiles(modProfilesDir(app.config), (message) => warnings.push(message));
+        sendJson(res, 200, { profiles, warnings } satisfies ModProfilesInfo);
+      },
+    },
+    {
+      // A mod profile written as `<ns>.json` (temp file and rename), the pack loaded again so its numbers take effect on
+      // the next request, and the plan caches miss with it (`packCacheKey`). A profile the format refuses answers 400 and
+      // changes nothing.
+      method: 'PUT', path: '/api/mod-profiles/:ns',
+      handler: async (req, res, params) => {
+        const ns = params.ns ?? '';
+        if (!PROFILE_NS.test(ns)) throw new HttpError(400, 'bad-ns', `the profile name must match ${PROFILE_NS}`);
+        const warnings: string[] = [];
+        let profile: ModProfile;
+        try {
+          profile = checkProfile(ns, await readJson<unknown>(req), (message) => warnings.push(message));
+        } catch (err) {
+          if (err instanceof ProfileError) throw new HttpError(400, 'bad-profile', err.message);
+          throw err;
+        }
+        await writeProfile(modProfilesDir(app.config), ns, profile);
+        app.reloadPack();
+        sendJson(res, 200, { ns, profile, warnings } satisfies ModProfileSaved);
       },
     },
   ];
