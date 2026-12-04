@@ -18,6 +18,9 @@ export interface PackManifest {
   // optional additions: the exporter's own report
   nameFailures?: number; nameFailureSamples?: string[]; sectionMillis?: Record<string, number>;
   failedSections?: string[]; skippedSections?: string[]; warnings?: string[];
+  // optional addition (export checks V2b): the GregTech version the exporter jar was built against; the export checks
+  // warn when it differs from gtVersion, because the exporter reads the sections that changed with GregTech
+  builtAgainstGt?: string;
 }
 /** `gt.amount` is in M units (3628800 = one dust or ingot). */
 export interface Item {
