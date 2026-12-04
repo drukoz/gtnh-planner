@@ -4,10 +4,10 @@ import { unitsFromPlan, placeUnits, type LocalBlock, type Unit } from '../../../
 import { hookupAllowanceVolts, tierGroups, transformerStages, deliveredVolts } from '../../../src/server/layout/power.ts';
 import { resolveParts } from '../../../src/server/layout/parts.ts';
 import { layoutPack, makePlan, IDS } from '../../helpers/layout-fixtures.ts';
-import { tierContacts } from '../../helpers/power-loss.ts';
+import { lossPlan, tierContacts } from '../../helpers/power-loss.ts';
 import { V } from '../../../src/shared/gt/tiers.ts';
 import { machineIdOfLegacy } from '../../../src/shared/ids.ts';
-import { DIRS, posKey, step, type Vec3 } from '../../../src/shared/layout/geometry.ts';
+import { DIRS, OPPOSITE, posKey, step, type Vec3 } from '../../../src/shared/layout/geometry.ts';
 import type { Machine } from '../../../src/shared/types/pack.ts';
 
 const twoStep = () => makePlan([
@@ -435,10 +435,12 @@ describe('internal routing: tiers apart, sized for the loss', () => {
   it('prices the supply run from where the hookup lands', () => {
     const { r } = route(twoStep(), 2);
     // RUK-115: one entry per `supplyRun` cell (the x = 0 run column z 0…4, then the supply tree's boundary cells);
-    // the assembler (2 A) is 10 cables from cell 0 and the bank (2 A in) 3, so cell 0 is the best landing and cell 4 the worst
+    // the assembler (2 A) is 10 cables from cell 0 and the bank's two rows (1 A each, the macerators they feed) 3, so
+    // cell 0 is the best landing and cell 4 the worst
     expect(r.supply).toEqual({ tier: 2, cable: '2x Annealed Copper Cable', lossPerBlock: 1,
       consumers: [{ amps: 2, blocks: [10, 11, 12, 13, 14, 9, 8, 7, 6, 5, 4, 1, 2, 3] },
-        { amps: 2, blocks: [3, 2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 11, 10] }],
+        { amps: 1, blocks: [3, 2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 11, 10] },
+        { amps: 1, blocks: [3, 2, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 11, 10] }],
       remedy: 'Nothing in this export loses less at MV: build a shorter line, or split the line in two.' });
     expect(supplyRunLoss(r.supply, 0)).toEqual({ lossEUt: 2 * 10 + 2 * 3, warning: null,
       tier: { tier: 2, cable: '2x Annealed Copper Cable', lossPerBlock: 1, worstBlocks: 10, worstVolts: 118, lossEUt: 2 * 10 + 2 * 3 } });
@@ -518,5 +520,87 @@ describe('supply landing cells on the line boundary', () => {
     const second = route(tenLV(), 1).r.supplyRun;
     expect(first.length).toBeGreaterThan(1);
     expect(second).toEqual(first);                                                                   // deterministic
+  });
+});
+
+// Design D (2026-10-27 line-power-loss design): a step-down bank standing beside the machines it feeds, the tier above
+// it running the length of the line to reach it, and the lossy low tier running only a short way.
+describe('internal routing: a step-down bank beside the machines it feeds (design D)', () => {
+  /** The loss harness's line of `n` Basic Macerators (LV, 30 EU/t): one MV → LV stage, the line D is for. */
+  const lvLine = (n: number): ReturnType<typeof makePlan> => lossPlan(n);
+
+  const route = (plan: ReturnType<typeof makePlan>, beside: boolean) => {
+    const pack = layoutPack();
+    const { units } = unitsFromPlan(pack, plan);
+    const stages = transformerStages(groupsOf(units), 2);
+    const placement = placeUnits(units, { headWidth: headWidthFor(stages), portSpacing: 0, supplyTier: 2 });
+    return { placement, r: routeInternal({ pack, parts: resolveParts(pack), placement, occupied: placement.blocks, stages, fluids: [], tailFluidY: 1,
+      groupTier: 3, banksBesideMachines: beside }) };
+  };
+
+  /** The machine's port cable reaching the power of its own tier: that tier's run at the floor, or a step-down bank. */
+  function fedByTier(blocks: LocalBlock[], from: Vec3, label: string, x: number): boolean {
+    const wires = new Map(blocks.filter((b) => (b.role === 'cable' && b.label === label) || b.role === 'transformer').map((b) => [posKey(b.pos), b]));
+    const seen = new Set<string>([posKey(from)]);
+    const queue: Vec3[] = [from];
+    while (queue.length > 0) {
+      const p = queue.shift()!;
+      if (p[1] === 0 && p[0] === x) return true;                                                 // the tier's run column at the floor
+      const b = wires.get(posKey(p));
+      if (b === undefined) continue;
+      if (b.role === 'transformer') return true;                                                 // fed through a bank
+      for (let s = 0; s < 6; s++) if ((b.connections ?? 0) & (1 << s)) {
+        const q = step(p, s);
+        if (!seen.has(posKey(q))) { seen.add(posKey(q)); queue.push(q); }
+      }
+    }
+    return false;
+  }
+
+  const cellsAt = (blocks: LocalBlock[], p: Vec3): string[] =>
+    blocks.filter((b) => posKey(b.pos) === posKey(p)).map((b) => `${b.role}:${b.label}`);
+
+  it('stands the stage\'s bank beside its machines, fed by the tier above and dropping to their lane', () => {
+    const { placement, r } = route(lvLine(20), true);
+    const bank = r.blocks.filter((b) => b.role === 'transformer' && b.pos[1] === 2);
+    expect(bank.length, 'one transformer standing beside the machines').toBe(1);
+    const at = bank[0]!;
+    const columns = placement.units.map((u) => u.at[0]);
+    expect(at.pos[0] >= Math.min(...columns) && at.pos[0] <= Math.max(...columns), 'in a machine column').toBe(true);
+    expect(at.facing, 'facing the head at the west end').toBe(4);
+    // the tier above reaches its front, its own tier leaves its back: the low tier runs a short way, the high tier the length
+    expect(cellsAt(r.blocks, step(at.pos, at.facing!))).toEqual(['cable:2x Annealed Copper Cable']);
+    expect(cellsAt(r.blocks, step(at.pos, OPPOSITE[at.facing!]!))).toEqual(['cable:4x Tin Cable']);
+    // wired, apart, and on no cell a machine, port or lane cable needs
+    expect(placement.units.map((u) => fedByTier(r.blocks, u.ports.power!, '4x Tin Cable', runX(2, u.tier)))).toEqual(Array(20).fill(true));
+    expect(tierContacts(r.blocks, r.cables, placement)).toEqual([]);
+    const used = new Set([...placement.blocks.map((b) => posKey(b.pos)), ...placement.reserved.map(posKey)]);
+    expect(r.blocks.filter((b) => used.has(posKey(b.pos)))).toEqual([]);
+    expect(r.warnings.map((w) => w.code)).not.toContain('route_failed');
+  });
+
+  it('loses less than the same line with its bank in its head, and lays the same machines', () => {
+    const head = route(lvLine(20), false);
+    const beside = route(lvLine(20), true);
+    expect(beside.r.lossEUt).toBeLessThan(head.r.lossEUt);
+    const lv = (x: { r: { tiers: { tier: number; worstBlocks: number }[] } }): number => x.r.tiers.find((t) => t.tier === 1)!.worstBlocks;
+    expect(lv(beside)).toBeLessThan(lv(head));                                                   // the low tier's worst path shortens
+    expect(beside.placement.units.map((u) => [u.stepId, u.at, u.row])).toEqual(head.placement.units.map((u) => [u.stepId, u.at, u.row]));
+    expect(beside.placement.size).toEqual(head.placement.size);                                   // no column longer than the line was
+  });
+
+  it('keeps the bank in the head of a line with no room beside its machines, and lays the line as it did', () => {
+    const head = route(twoStep(), false);
+    const beside = route(twoStep(), true);
+    expect(beside.r.blocks.filter((b) => b.role === 'transformer' && b.pos[1] > 0)).toEqual([]);
+    expect(beside.r.blocks).toEqual(head.r.blocks);
+    expect(beside.r.lossEUt).toBe(head.r.lossEUt);
+  });
+
+  it('routes the line with its bank beside the machines the same way every time', () => {
+    const first = route(lvLine(20), true).r;
+    const second = route(lvLine(20), true).r;
+    expect(JSON.stringify(second.blocks)).toBe(JSON.stringify(first.blocks));
+    expect(second.lossEUt).toBe(first.lossEUt);
   });
 });
