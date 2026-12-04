@@ -35,6 +35,15 @@ All data comes from **your own** copy of the pack and world: recipes are exporte
 - Without NEI icons, most other textures are found by file name: an item's or block's registry name in its mod's own texture folders (numbered icons such as the Programmed Circuits' included), fluids by name (otherwise GregTech's generic fluid in the fluid's colour), and GT frames, storage blocks, sheetmetal, cells and BartWorks items from their material's texture set.
 - Anything without a texture is drawn in a plain colour: by machine kind for blocks, by material for GT items, otherwise a fixed colour per item; on light colours the placeholder's letters are dark. Like every icon, it sits in an item slot as in the game's inventory; in the flow diagram it has a thin dark edge instead.
 
+## Recipes of every mod (NEI dump)
+
+The server export reads GregTech's own recipe lists, so what the other mods' recipe handlers show in NEI — their machines' recipes, the modded crafting — is not in it. A client dump covers that: it reads NEI's recipe panel exactly as you see it in game.
+
+1. Put the exporter jar (`cd exporter-mod && ./gradlew build`, then `exporter-mod/build/libs/gtnh-planner-exporter-<version>.jar`) into the `mods/` of a **client** instance of the pack, next to NotEnoughItems. The jar needs nothing beyond Forge and NEI, works on any GTNH version, and is never added to your server.
+2. Open a single-player world.
+3. Type `/gtnhplanner-nei` in chat. The command waits for NEI's item panel to load, then walks every recipe handler the game registers — its recipes, the machines that run it (catalysts), with GregTech's EU/t, duration, special value, tier and voltage where they exist — reporting progress in chat and never freezing the game for more than a few seconds. Keep the world open until it says the dump is complete (a full pack takes some minutes).
+4. The dump lands in `.minecraft/dumps/gtnhplanner-nei/<dump-id>/`: `manifest.json` plus gzipped line files — `items.jsonl.gz`, `fluids.jsonl.gz`, `oredict.jsonl.gz`, `nei-handlers.jsonl.gz`, `nei-machines.jsonl.gz`, `nei-recipes.jsonl.gz`. It is written to a temporary folder and renamed only when complete, a handler that throws is skipped and listed in the manifest's `warnings`, and dumping the same pack twice gives the same bytes.
+
 ## Using the planner
 
 1. **One-time setup**, on the computer that runs the planner (Node.js 24):
