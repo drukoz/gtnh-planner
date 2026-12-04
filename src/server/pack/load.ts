@@ -39,6 +39,7 @@ import { aliasesOf, normalizeMapId } from './map-aliases.ts';
 import { buildMaterials } from './materials.ts';
 import { buildNeiPack, isNeiDumpDir, mergeNeiDump } from './nei.ts';
 import { NEI_SUBDIR } from './nei-format.ts';
+import { applyProfiles, readProfiles } from './profiles.ts';
 import { nbtHash } from './recipe-id.ts';
 import { benchVariants } from './bench-tools.ts';
 import { assemblyLineRecipe, craftingRecipe, furnaceEntry, furnaceRecipe, gtRecipe, RecipeCollector, type FurnaceEntry } from './recipes.ts';
@@ -701,9 +702,25 @@ export async function buildPack(src: ExportSource): Promise<Pack> {
  * - else the export in `dir`, and when `<dir>/nei/` holds a dump (`NEI_SUBDIR`, read after the export's own files) its
  *   recipes, processes and machines are merged into it (`mergeNeiDump`, nei.ts).
  *
+ * With `profilesDir` (`modProfilesDir`, the group's `data/mod-profiles/`) the mod profiles are applied last (profiles.ts):
+ * after the export and any NEI dump are built, so a profile's number wins where they named none. The indices map keys to
+ * recipes and maps to machines and read no rate and no machine tier, so applying profiles after them changes nothing of
+ * them. A profile file that cannot be used warns into `pack.warnings` and is skipped.
+ *
  * Throws `ExportFormatError` for a broken export or dump.
  */
-export async function loadPack(dir: string): Promise<Pack> {
+export async function loadPack(dir: string, profilesDir?: string): Promise<Pack> {
+  const pack = await buildPackOf(dir);
+  if (profilesDir === undefined) return pack;
+  const warn = (message: string): void => {
+    (pack.warnings ??= []).push(message);
+  };
+  applyProfiles(pack, await readProfiles(profilesDir, warn), warn);
+  return pack;
+}
+
+/** The pack of the export in `dir` and of the NEI dump of `<dir>/nei/`, or of the dump that is `dir` itself. */
+async function buildPackOf(dir: string): Promise<Pack> {
   if (await isNeiDumpDir(dir)) return buildNeiPack(dir);
   const pack = await buildPack(await dirSource(dir));
   const neiDir = join(dir, NEI_SUBDIR);

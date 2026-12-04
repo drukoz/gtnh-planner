@@ -139,3 +139,12 @@ export function activeExportDir(cfg: AppConfig): string {
   if (!cfg.activeExportId) throw new NoActiveExportError();
   return exportDirFor(cfg, cfg.activeExportId);
 }
+
+/**
+ * `<dataDir>/mod-profiles`, absolute: the folder of the group's mod profiles, one `<ns>.json` per mod
+ * (server/pack/profiles.ts, multi-mod phase 2 task N3). It moves with `dataDir` as the export, cache, backup and database
+ * folders do, and need not exist: no folder is no profiles.
+ */
+export function modProfilesDir(cfg: AppConfig): string {
+  return resolve(cfg.dataDir, 'mod-profiles');
+}

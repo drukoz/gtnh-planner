@@ -143,7 +143,9 @@ export function emptyContext(): PlanContext {
 
 /**
  * The plan cache key: export, scan, base (architecture §11.8: another base of the same scan is another `PlanContext`)
- * and settings hash, in the order Plan 5's `layoutKey` mirrors.
+ * and settings hash, in the order Plan 5's `layoutKey` mirrors. The export element is a pack's cache key
+ * (`pack/profiles.ts`'s `packCacheKey`), which names the mod profiles that pack was loaded with, so a profile the group
+ * edits changes this key too (task N3).
  */
 export function planCacheKey(hash: string, exportId: string, scanId: string | null, baseId: string | null): string {
   return `${exportId}|${scanId ?? '-'}|${baseId ?? '-'}|${hash}`;
@@ -1195,6 +1197,9 @@ function assemble(pack: Pack, settings: PlanSettings, basis: PlanBasis, body: Pl
     unlocks: body.unlocks, steps: body.steps, flows: body.flows, rawInputs: body.rawInputs, byproducts: body.byproducts,
     power: body.power, buildList: body.buildList, buildSteps: body.buildSteps, warnings: body.warnings,
   };
+  // the profiles this pack was loaded with, so the layout and finished caches of a plan made from it miss when one is
+  // edited (packCacheKey, task N3)
+  if (pack.profilesHash !== undefined) plan.profilesHash = pack.profilesHash;
   if (body.makeN !== undefined) plan.makeN = body.makeN;
   plan.status = body.status;
   plan.buildTotals = body.buildTotals;

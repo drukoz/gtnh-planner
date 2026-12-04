@@ -1,8 +1,9 @@
 // The planning thread (RUK-563 milestone 2): the plan route's and the layout service's planning work (the plan, the
 // line's goods, the build's breakdown, its price and its steps' wording) on a worker thread of its own, so the main
 // thread keeps answering every other request while a line is planned. The thread loads its own pack of the export
-// each job names, and its own solver threads (`solveLpAside`) live inside it. Every answer is what the same call gives
-// on the main thread, bit for bit: the planner reads nothing but its arguments and the pack.
+// each job names (with the mod profiles of the folder `startPlanningThread` names, task N3), and its own solver threads
+// (`solveLpAside`) live inside it. Every answer is what the same call gives on the main thread, bit for bit: the planner
+// reads nothing but its arguments and the pack.
 
 import { Worker } from 'node:worker_threads';
 import type { AppContext } from '../app.ts';
@@ -33,6 +34,11 @@ export type PlanningReply = { id: number; value: unknown } | { id: number; error
 
 /** The `workerData` flag that makes `thread-worker.ts` run jobs. */
 export const PLANNING_THREAD_FLAG = 'planningThread';
+/**
+ * The `workerData` key of the mod profile folder (`modProfilesDir`) the thread's packs are loaded with, so a plan the
+ * thread makes reads the same rates the main thread's pack does (pack/profiles.ts, task N3). Absent: no profiles.
+ */
+export const PROFILES_DIR_FLAG = 'profilesDir';
 
 /**
  * The planning thread's calls, each the named planner call on the thread's pack of `exportDir`, answered as that call
@@ -54,8 +60,12 @@ export interface PlanningThread {
   close(): Promise<void>;
 }
 
-/** Starts no thread yet: the first job does, and holds the process open only while a job is unanswered. */
-export function startPlanningThread(): PlanningThread {
+/**
+ * Starts no thread yet: the first job does, and holds the process open only while a job is unanswered. Every pack the
+ * thread loads is loaded with the mod profiles of `profilesDir` (the app's `modProfilesDir(config)`), as the main
+ * thread's pack is; without it the thread's pack knows no profile.
+ */
+export function startPlanningThread(profilesDir?: string): PlanningThread {
   let worker: Worker | null = null;
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (err: Error) => void }>();
   let nextId = 0;
@@ -69,7 +79,8 @@ export function startPlanningThread(): PlanningThread {
 
   const start = (): Worker => {
     const w = new Worker(new URL('./thread-worker.ts', import.meta.url), {
-      workerData: { [PLANNING_THREAD_FLAG]: true }, execArgv: ['--disable-warning=ExperimentalWarning'],
+      workerData: { [PLANNING_THREAD_FLAG]: true, ...(profilesDir === undefined ? {} : { [PROFILES_DIR_FLAG]: profilesDir }) },
+      execArgv: ['--disable-warning=ExperimentalWarning'],
     });
     w.unref();
     w.on('message', (reply: PlanningReply) => {

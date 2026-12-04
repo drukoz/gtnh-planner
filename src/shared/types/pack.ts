@@ -102,6 +102,27 @@ export interface RecipeMapInfo {
   energy?: EnergyUnit;
 }
 export type MachineKind = 'basic' | 'multiblock' | 'steam' | 'generator' | 'boiler' | 'turbine' | 'battery_buffer' | 'transformer' | 'cable' | 'fluid_pipe' | 'item_pipe' | 'hatch' | 'casing' | 'other';
+// optional additions (multi-mod phase 2, the mod profiles, task N3): the shape of a `data/mod-profiles/<ns>.json` file,
+// which the group writes and server/pack/profiles.ts checks and applies; docs/mod-profiles.md is the guide.
+/**
+ * What a profile says of a process: the ticks one run takes, the energy it takes a tick, and what it runs on. A process
+ * entry gives the numbers to every recipe of that process that takes a rate at all; a recipe entry beats it.
+ */
+export interface ProcessRate { durationTicks?: number; euPerTick?: number; energy?: EnergyUnit }
+/** What a profile says of one recipe, by id: its ticks and its energy per tick, over what its process says. */
+export interface RecipeRate { durationTicks?: number; euPerTick?: number }
+/**
+ * What a profile says of one machine. Only a fact the machine lacks is used: what the export read from GregTech stands.
+ * `kind` fills a machine that names none, which an export never leaves one to do.
+ */
+export interface MachineFacts { tier?: number; voltage?: number; amps?: number; kind?: MachineKind }
+/** One profile file: its ns, and its entries by process id, recipe id and machine id. */
+export interface ModProfile {
+  ns: string;
+  processes?: Record<string, ProcessRate>;
+  recipes?: Record<string, RecipeRate>;
+  machines?: Record<string, MachineFacts>;
+}
 export interface BlockRef { id: string; meta: number; mteId?: number }                 // registry name + meta (+ GT tile id)
 /**
  * One element of a structure (exporter 0.6.0+, architecture §11.49): a shape character of GT's definition, the hatch
@@ -202,4 +223,11 @@ export interface Pack {
   warnings?: string[];
   // optional addition (add-on 17): the crop table, in CropsNH's registration order; absent when the export has none
   crops?: CropCard[];
+  // optional addition (multi-mod phase 2, the mod profiles, task N3)
+  /**
+   * The hash of the mod profiles applied to this pack (server/pack/profiles.ts, read from `data/mod-profiles/`), which
+   * changed recipe rates the export and any NEI dump left unknown. Absent when none applied. It is the extra part of
+   * the pack element of a plan cache key (`packCacheKey`, and planner/plan-store.ts), so editing a profile plans again.
+   */
+  profilesHash?: string;
 }
