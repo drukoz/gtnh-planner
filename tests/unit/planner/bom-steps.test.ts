@@ -361,10 +361,10 @@ describe('how each build part is made', () => {
     // the programmed circuit is the circuit's only held part
     expect(childOf(top, 't:circuit@0')?.amount).toBe(2);
     expect(childOf(top, 't:circuit@0')?.made).toEqual({
-      recipeId: 'circuit-lv', mapId: 'gt.recipe.assembler', machine: { mteId: 121, name: 'Basic Assembler', tier: 1, source: 'new' }, runs: 2, circuit: 2 });
+      recipeId: 'circuit-lv', mapId: 'gt.recipe.assembler', machine: { mteId: 121, name: 'Basic Assembler', tier: 1, source: 'new', machineId: 'gt:121' }, runs: 2, circuit: 2 });
     expect(childOf(top, 't:copper_wire@0')?.amount).toBe(4);
     expect(childOf(top, 't:copper_wire@0')?.made).toEqual({
-      recipeId: 'wire', mapId: 'gt.recipe.wiremill', machine: { mteId: 111, name: 'Basic Wiremill', tier: 1, source: 'new' }, runs: 2 });
+      recipeId: 'wire', mapId: 'gt.recipe.wiremill', machine: { mteId: 111, name: 'Basic Wiremill', tier: 1, source: 'new', machineId: 'gt:111' }, runs: 2 });
     expect(childOf(top, 't:hull_lv@0')?.amount).toBe(1);
     expect(childOf(top, 't:hull_lv@0')?.made).toEqual({ recipeId: 'hull-lv', mapId: 'crafting', machine: 'crafting table', runs: 1 });
     const ingot = childOf(childOf(top, 't:copper_wire@0'), 't:copper_ingot@0');
@@ -372,23 +372,23 @@ describe('how each build part is made', () => {
     expect([ingot?.made, ingot?.unmade]).toEqual([undefined, undefined]);
     // an assembler the group has
     const owned = await expandBomLines(pack, wiremill, at(1), { ...emptyContextForTest(), ownedMachines: [{ mteId: 121, count: 1 }] });
-    expect(childOf(owned.lines[0], 't:circuit@0')?.made?.machine).toEqual({ mteId: 121, name: 'Basic Assembler', tier: 1, source: 'owned' });
+    expect(childOf(owned.lines[0], 't:circuit@0')?.made?.machine).toEqual({ mteId: 121, name: 'Basic Assembler', tier: 1, source: 'owned', machineId: 'gt:121' });
     // At MV circuit-mv is the cheaper circuit: 2 × 0.5 + 1 + 72 L × 1/144 = 2.5 against circuit-lv's 1 + 2 × 0.5 + 1 = 3.
     const mv = await expandBomLines(pack, wiremill, at(2), emptyContextForTest());
     const circuit = childOf(mv.lines[0], 't:circuit@0');
     expect(circuit?.made).toEqual({
-      recipeId: 'circuit-mv', mapId: 'gt.recipe.assembler', machine: { mteId: 122, name: 'Advanced Assembler', tier: 2, source: 'new' }, runs: 2 });
+      recipeId: 'circuit-mv', mapId: 'gt.recipe.assembler', machine: { mteId: 122, name: 'Advanced Assembler', tier: 2, source: 'new', machineId: 'gt:122' }, runs: 2 });
     const molten = childOf(circuit, 'fluid:molten.iron');
     expect(molten?.amount).toBe(144);
     expect(molten?.made).toEqual({
-      recipeId: 'extract-iron', mapId: 'gt.recipe.fluidextractor', machine: { mteId: 131, name: 'Basic Fluid Extractor', tier: 1, source: 'new' }, runs: 1 });
+      recipeId: 'extract-iron', mapId: 'gt.recipe.fluidextractor', machine: { mteId: 131, name: 'Basic Fluid Extractor', tier: 1, source: 'new', machineId: 'gt:131' }, runs: 1 });
   });
 
   it('marks the wiremill a line builds when its own build needs the wires', async () => {
     const bom = await buildBom(pack, [wiremillStep], opts);
     const wires = all(bom.lines).filter((l) => l.key === 't:copper_wire@0');
     expect(wires).toHaveLength(2);   // the wiremill's own 4, and the 4 of its 2 circuits
-    for (const wire of wires) expect(wire.made?.machine).toEqual({ mteId: 111, name: 'Basic Wiremill', tier: 1, source: 'first' });
+    for (const wire of wires) expect(wire.made?.machine).toEqual({ mteId: 111, name: 'Basic Wiremill', tier: 1, source: 'first', machineId: 'gt:111' });
   });
 
   it('lists every recipe of a build part for the swap', async () => {
@@ -851,9 +851,9 @@ describe('the build steps of the build parts', () => {
     const r = await expandBomLines(p, lines, COIL_MV, emptyContextForTest(), { steps });
     const makes = r.makes ?? [];
     const make = (key: string): BomMake | undefined => makes.find((m) => m.key === key);
-    expect([make('t:mica_foil@0')?.made.machine, make('t:mica_foil@0')?.after]).toEqual([{ mteId: 101, name: 'Basic Bending Machine', tier: 1, source: 'first' }, []]);
+    expect([make('t:mica_foil@0')?.made.machine, make('t:mica_foil@0')?.after]).toEqual([{ mteId: 101, name: 'Basic Bending Machine', tier: 1, source: 'first', machineId: 'gt:101' }, []]);
     expect([make('t:cupro_wire@0')?.made.machine, make('t:cupro_wire@0')?.after])
-      .toEqual([{ mteId: 111, name: 'Basic Wiremill', tier: 1, source: 'line' }, ['machine:111@0', 't:cupronickel_ingot@0']]);
+      .toEqual([{ mteId: 111, name: 'Basic Wiremill', tier: 1, source: 'line', machineId: 'gt:111' }, ['machine:111@0', 't:cupronickel_ingot@0']]);
     // every node of a made part has its make's machine
     const nodes = all(r.lines);
     for (const m of makes) {
@@ -946,10 +946,10 @@ describe('the whole build of a placed line', () => {
     // with the plan's steps the circuits' assembler is the line's, whose own build needs them, as buildBom has it
     const circuits = all(r.lines).filter((l) => l.key === 't:circuit@0');
     expect(circuits.length).toBeGreaterThan(0);
-    for (const c of circuits) expect(c.made?.machine).toEqual({ mteId: 121, name: 'Basic Assembler', tier: 1, source: 'first' });
+    for (const c of circuits) expect(c.made?.machine).toEqual({ mteId: 121, name: 'Basic Assembler', tier: 1, source: 'first', machineId: 'gt:121' });
     const without = all((await expandBomLines(pack, lines, settings, emptyContextForTest())).lines).filter((l) => l.key === 't:circuit@0');
     expect(without.length).toBe(circuits.length);
-    for (const c of without) expect(c.made?.machine).toEqual({ mteId: 121, name: 'Basic Assembler', tier: 1, source: 'new' });
+    for (const c of without) expect(c.made?.machine).toEqual({ mteId: 121, name: 'Basic Assembler', tier: 1, source: 'new', machineId: 'gt:121' });
     // every good the list makes has its swap list
     expect(Object.keys(r.alternatives ?? {}).sort()).toEqual(['machine:121@0', 't:circuit@0', 't:copper_wire@0', 't:hull_lv@0', 't:iron_plate@0', 't:tin_cable@0']);
     expect(r.alternatives?.['t:iron_plate@0']?.map((a) => a.recipeId)).toEqual(['bend-plate', 'hammer-plate']);

@@ -3,6 +3,7 @@
 // Pure TypeScript shared by server and browser: nothing from node:* may be imported here.
 
 import type { StuffKey } from '../keys.ts';
+import type { MachineId } from '../ids.ts';
 import type { FarmSettings, FarmStep } from './farm.ts';
 import type { Product } from './pack.ts';
 
@@ -237,6 +238,11 @@ export interface StepTier {
   /** The machine tier (a multiblock's: its energy-hatch tier). */
   tier: number;
   mteId: number; name: string;
+  /**
+   * The machine's namespaced id (ids.ts); set by every planner from this change on, absent in plans saved before it;
+   * `mteId` is `NO_MTE_ID` for a machine outside `gt` and `mc`.
+   */
+  machineId?: MachineId;
   /** Machines of it the step would need at its rate, at least 1. */
   machines: number;
   /** How many of those the group owns. */
@@ -279,7 +285,13 @@ export interface RawInput {
 }
 
 export interface PlanStep {
-  id: string /* = recipe id */; recipeId: string; mapId: string; machine: { mteId: number; name: string; tier: number };
+  id: string /* = recipe id */; recipeId: string; mapId: string;
+  // optional addition: `machineId`
+  /**
+   * The machine the step runs on. `machineId` is the machine's namespaced id (ids.ts): set by every planner from this
+   * change on, absent in plans saved before it; `mteId` is `NO_MTE_ID` for a machine outside `gt` and `mc`.
+   */
+  machine: { mteId: number; name: string; tier: number; machineId?: MachineId };
   count: number; owned: number; runsPerSecond: number; utilization: number; euPerTick: number; durationTicks: number; overclocks: number;
   inputs: Product[]; outputs: Product[];   // per run, after chances (expected)
   alternatives: Array<{
@@ -353,6 +365,11 @@ export interface PlanStep {
     others?: Array<{
       mteId: number; name: string; tier: number; count: number; units?: number[]; where: MachineWhere[];
       euPerTick: number; runsPerSecondPerMachine: number;
+      /**
+       * The machine's namespaced id (ids.ts); set by every planner from this change on, absent in plans saved before
+       * it; `mteId` is `NO_MTE_ID` for a machine outside `gt` and `mc`.
+       */
+      machineId?: MachineId;
     }>;
   };
   // optional addition
@@ -377,7 +394,15 @@ export interface PlanFlow { from: string /* step id | 'raw' */; to: string /* st
  * scan, "Machines we have" or a step's owned machines; reuse settings do not apply to a one-off job), `line` a type this
  * line adds, `new` neither (the cheapest that runs it), `first` only this line's own unit could, but its build needs the part.
  */
-export interface BomMachine { mteId: number; name: string; tier: number; source: 'owned' | 'line' | 'new' | 'first' }
+export interface BomMachine {
+  mteId: number; name: string; tier: number; source: 'owned' | 'line' | 'new' | 'first';
+  // optional addition
+  /**
+   * The machine's namespaced id (ids.ts); set by every planner from this change on, absent in plans saved before it;
+   * `mteId` is `NO_MTE_ID` for a machine outside `gt` and `mc`.
+   */
+  machineId?: MachineId;
+}
 
 /** How the build list makes a good (architecture §11 entry 41 (1)): its recipe, machine and runs. */
 export interface BomMade {

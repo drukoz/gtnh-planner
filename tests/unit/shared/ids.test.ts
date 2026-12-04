@@ -3,6 +3,7 @@ import {
   GT_NS,
   MC_MACHINES,
   MC_NS,
+  NO_MTE_ID,
   compareMachineId,
   gtMachineId,
   isId,
@@ -11,6 +12,7 @@ import {
   localOf,
   machineIdOfLegacy,
   makeId,
+  mteIdOr,
   nsOf,
 } from '../../../src/shared/ids.ts';
 
@@ -84,4 +86,22 @@ it('compares ids exactly as the old mteId subtraction did', () => {
   const extra = [...shuffled, 'ic2:macerator', 'te:pulverizer'];
   extra.sort(compareMachineId);
   expect(extra).toEqual([...expected, 'ic2:macerator', 'te:pulverizer']);
+});
+
+it('answers a legacy mteId for gt and mc, and NO_MTE_ID for every other id, never throwing', () => {
+  expect(NO_MTE_ID).toBe(-1000);
+  expect(mteIdOr('gt:1001')).toBe(1001);
+  expect(mteIdOr('gt:0')).toBe(0);
+  expect(mteIdOr(MC_MACHINES.HAND)).toBe(-3);
+  expect(mteIdOr(MC_MACHINES.FURNACE)).toBe(-2);
+  expect(mteIdOr(MC_MACHINES.CRAFTING_TABLE)).toBe(-1);
+  expect(mteIdOr('ic2:macerator')).toBe(NO_MTE_ID);
+  expect(mteIdOr('thaumcraft:alchemical_furnace')).toBe(NO_MTE_ID);
+  // a malformed id throws out of legacyMteId, and mteIdOr answers for it
+  expect(() => legacyMteId('nope')).toThrow();
+  expect(mteIdOr('nope')).toBe(NO_MTE_ID);
+  expect(() => legacyMteId('gt:x')).toThrow();
+  expect(mteIdOr('gt:x')).toBe(NO_MTE_ID);
+  // NO_MTE_ID is no machine's legacy number, so machineIdOfLegacy keeps rejecting it
+  expect(() => machineIdOfLegacy(NO_MTE_ID)).toThrow(RangeError);
 });

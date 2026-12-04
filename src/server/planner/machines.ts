@@ -5,7 +5,7 @@
 
 import { multiblockOverclock, singleblockOverclock, voltageTier, type MachineOc } from '../../shared/gt/overclock.ts';
 import { V, tierName } from '../../shared/gt/tiers.ts';
-import { compareMachineId, legacyMteId, isPseudoMachineId, machineIdOfLegacy, MC_MACHINES, type MachineId } from '../../shared/ids.ts';
+import { compareMachineId, isPseudoMachineId, machineIdOfLegacy, MC_MACHINES, mteIdOr, type MachineId } from '../../shared/ids.ts';
 import type { StuffKey } from '../../shared/keys.ts';
 import { defaultFarmSettings, type FarmSettings } from '../../shared/types/farm.ts';
 import type { Ingredient, Machine, Pack, Product, Recipe } from '../../shared/types/pack.ts';
@@ -504,7 +504,9 @@ export type StepSize = Pick<PlanStep, 'count' | 'owned' | 'runsPerSecond' | 'uti
 export function describeStep(pack: Pack, p: PickedRecipe, line: StepLine, size: StepSize, farms?: FarmSettings): PlanStep {
   const { id, recipe: r, pick } = p;
   const step: PlanStep = {
-    id, recipeId: id, mapId: p.mapId, machine: { mteId: legacyMteId(pick.id), name: pick.name, tier: pick.tier },
+    id, recipeId: id, mapId: p.mapId,
+    // every machine of a payload carries its namespaced id; `mteId` is the legacy number, NO_MTE_ID outside gt and mc
+    machine: { mteId: mteIdOr(pick.id), name: pick.name, tier: pick.tier, machineId: pick.id },
     count: size.count, owned: size.owned, runsPerSecond: size.runsPerSecond, utilization: size.utilization,
     euPerTick: pick.oc.euPerTick, durationTicks: pick.oc.durationTicks, overclocks: pick.oc.overclocks,
     inputs: stepInputs(r, line),
@@ -749,7 +751,7 @@ function stepTiers(model: BuildModel, recipeId: string, runsPerSecond: number, p
     const o = cheapestBuild(byTier.get(tier) as MachineOption[]) as MachineOption;
     const machines = Math.max(1, wholeMachines(runsPerSecond / o.perMachine));
     const owned = Math.min(machines, o.owned);
-    const entry: StepTier = { tier, mteId: legacyMteId(o.id), name: o.name, machines, owned, build: o.build === null ? null : sig9((machines - owned) * o.build) };
+    const entry: StepTier = { tier, mteId: mteIdOr(o.id), name: o.name, machineId: o.id, machines, owned, build: o.build === null ? null : sig9((machines - owned) * o.build) };
     if (o.unbuildable !== undefined) entry.unbuildable = o.unbuildable;
     if (tier === pinned) entry.pinned = true;
     return entry;
@@ -852,8 +854,8 @@ export function planSteps(
     const others = (p.decided?.others ?? []).flatMap(({ option: o }) => {
       const units = left.get(o.id)?.shift() ?? [];
       return units.length === 0 ? [] : [{
-        mteId: legacyMteId(o.id), name: o.name, tier: o.tier, count: units.length, units, where: unitPositions(pools, o.id, units),
-        euPerTick: o.oc.euPerTick, runsPerSecondPerMachine: o.perMachine,
+        mteId: mteIdOr(o.id), name: o.name, tier: o.tier, count: units.length, units, where: unitPositions(pools, o.id, units),
+        euPerTick: o.oc.euPerTick, runsPerSecondPerMachine: o.perMachine, machineId: o.id,
       }];
     });
     let capacity = count * perMachine;

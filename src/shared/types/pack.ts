@@ -18,6 +18,9 @@ export interface PackManifest {
   // optional additions: the exporter's own report
   nameFailures?: number; nameFailureSamples?: string[]; sectionMillis?: Record<string, number>;
   failedSections?: string[]; skippedSections?: string[]; warnings?: string[];
+  // optional addition (export checks V2b): the GregTech version the exporter jar was built against; the export checks
+  // warn when it differs from gtVersion, because the exporter reads the sections that changed with GregTech
+  builtAgainstGt?: string;
 }
 /** `gt.amount` is in M units (3628800 = one dust or ingot). */
 export interface Item {
@@ -35,7 +38,16 @@ export interface Fluid { key: FluidKey; id: string; name: string; temperature: n
 /** `slot` counts item inputs from 0 and fluid inputs from 100. */
 export interface Ingredient { options: Array<{ key: StuffKey; amount: number }>; consumed: boolean; chance: number /* 0..1, probability consumed */ ; slot: number }
 export interface Product { key: StuffKey; amount: number; chance: number /* 0..1 */ }
-export type RecipeSource = 'gt' | 'assemblyline' | 'crafting' | 'furnace' | 'derived';
+// optional addition (multi-mod phase 2, the NEI recipes): the energy a process of another mod runs on; a GregTech
+// process is always EU, so no GT field carries it
+/** How a mod process is powered: 0 none, 1 EU, 2 RF, 3 steam (litres), 4 other (mana, essentia, LP...). */
+export const ENERGY_UNIT = { NONE: 0, EU: 1, RF: 2, STEAM: 3, OTHER: 4 } as const;
+export type EnergyUnit = (typeof ENERGY_UNIT)[keyof typeof ENERGY_UNIT];
+/**
+ * Where the loader took the recipe: GregTech's recipe maps, the assembly line, the crafting list, the furnace list, a
+ * recipe the loader itself made, or a recipe an NEI dump of another mod contributed (nei-format.ts).
+ */
+export type RecipeSource = 'gt' | 'mod' | 'assemblyline' | 'crafting' | 'furnace' | 'derived';
 /**
  * `id` is the content hash of the "v1" canonical form (recipe-id.ts). Crafting recipes have euPerTick 0,
  * durationTicks 0 and amps 0; vanilla furnace recipes have durationTicks 200; electric furnace and microwave
@@ -72,6 +84,12 @@ export interface Recipe {
     hidden?: boolean; recycling?: boolean; dynamicMap?: 'overwrite' | 'fallback' | 'modify'; shaped?: boolean; opaque?: boolean;
     // optional addition: GT mFakeRecipe, display only (the machine runs its own code)
     fake?: boolean;
+    // optional addition (multi-mod phase 2, the NEI recipes): a recipe whose duration no source names
+    /**
+     * A recipe whose duration nobody knows (an NEI handler that stores none): `durationTicks` is 0, and a mod profile
+     * (task N3) can fill it.
+     */
+    rateUnknown?: boolean;
   };
   category?: string;
 }
@@ -79,6 +97,9 @@ export interface RecipeMapInfo {
   id: string; name: string; amps: number; dynamic?: 'overwrite' | 'fallback' | 'modify'; specialValue: 'heat' | 'fusion' | 'fuel' | 'tier' | 'none'; aliases: string[];
   // optional additions
   categories?: string[]; catalystItems?: ItemKey[]; recipeCount?: number;
+  // optional addition (multi-mod phase 2, the NEI recipes): set only on a process an NEI handler contributed
+  /** What the process runs on (EnergyUnit); absent for a GregTech map, which is always EU. */
+  energy?: EnergyUnit;
 }
 export type MachineKind = 'basic' | 'multiblock' | 'steam' | 'generator' | 'boiler' | 'turbine' | 'battery_buffer' | 'transformer' | 'cable' | 'fluid_pipe' | 'item_pipe' | 'hatch' | 'casing' | 'other';
 export interface BlockRef { id: string; meta: number; mteId?: number }                 // registry name + meta (+ GT tile id)
@@ -110,6 +131,12 @@ export interface Machine {
   // (mInputSlotCount) and output slots (mOutputItems.length), exporter 0.6.0+; no other machine and no older export
   // has them
   itemInSlots?: number; itemOutSlots?: number;
+  // optional addition (multi-mod phase 2, the NEI recipes): only for a machine the loader made up
+  /**
+   * A machine the loader made for an NEI handler that names no machine (nei-format.ts): it runs the handler's recipes
+   * in the planner, and there is nothing to build or place.
+   */
+  placeholder?: true;
 }
 /**
  * `name` is GT's mName, or for a BartWorks/GT++ ore material its internal name (prefixed `bw:`/`gtpp:` only when it

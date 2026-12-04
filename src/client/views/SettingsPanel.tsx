@@ -32,7 +32,7 @@ import type { ProjectViewProps } from './project-tabs.ts';
 import {
   BUILD_HORIZON_PRESETS, EXCLUSION_LABELS, FERTILIZER_LABELS, MULTIBLOCK_CHOICES, OBJECTIVE_CHOICES, RAW_CAP_PRESETS, TGS_TOOL_CHOICES, buildTierOptions,
   buildTierPatch, dimOverridePatch, dimRows, farmKindsWith, farmTierOptions, farmsOf, farmsPatch, groupDimRows, hasCropTable, horizonChoice, horizonPatch,
-  inputsOnlyFromPlan, inputsOnlyPatch, isStuffKey, multiblocksPatch, objectivePatch, optionPinRows, parseAmount, parseCost, parsePerMinute, parseStat,
+  inputsOnlyFromPlan, inputsOnlyPatch, isStuffKey, multiblocksPatch, objectivePatch, optionPinRows, packLine, parseAmount, parseCost, parsePerMinute, parseStat,
   planningMode, rawCapChoice, rawCapOf, rawCapPatch, runningFarmRows, runningFarmWith, runningFarmWithout, stepChargeOf, stepChargeOptions,
   stepChargePatch, toggleList,
 } from './settings-model.ts';
@@ -1125,8 +1125,11 @@ export function SettingsPanel(props: ProjectViewProps & { info: PackInfo | null;
   const own = usePickedNames(plan);
   const { nameOf, remember } = props.names ?? own;
   const patch: Patch = (p) => send([{ op: 'settings', patch: p }]);
+  const pack = packLine(info);
   return (
     <div className="settings">
+      {/* The export the planner runs on, so a group on another GTNH version is not told a fixed one (its version comes from the active export). */}
+      {pack !== null && <p className="muted small pack-line">{pack}</p>}
       <MakeSection settings={settings} patch={patch} nameOf={nameOf} remember={remember} />
       <PlanForSection settings={settings} send={send} />
       <TierSection settings={settings} plan={plan} patch={patch} />

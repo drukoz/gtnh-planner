@@ -5,7 +5,7 @@
 // and the order of its jobs (`orderJobs`), which also says where a cycle of machine waits is broken.
 
 import { PSEUDO_MACHINES, V } from '../../shared/gt/tiers.ts';
-import { compareMachineId, machineIdOfLegacy, type MachineId } from '../../shared/ids.ts';
+import { compareMachineId, machineIdOf, machineIdOfLegacy, MC_MACHINES, mteIdOr, type MachineId } from '../../shared/ids.ts';
 import type { StuffKey } from '../../shared/keys.ts';
 import type { Machine, Pack, Recipe } from '../../shared/types/pack.ts';
 import type { BomMachine, PlanContext, PlanSettings, PlanStep } from '../../shared/types/plan.ts';
@@ -252,9 +252,10 @@ export function ownedForParts(ctx: PlanContext, settings: PlanSettings, steps: r
   const add = (id: MachineId, count: number): void => {
     if (count > 0) owned.set(id, (owned.get(id) ?? 0) + count);
   };
+  // the scan and "Machines we have" name a machine by its GT tile id, so a machine outside gt and mc is never owned there
   for (const m of ctx.ownedMachines) add(machineIdOfLegacy(m.mteId), m.count);
   for (const m of settings.ownedManual ?? []) add(machineIdOfLegacy(m.mteId), m.count);
-  for (const s of steps) add(machineIdOfLegacy(s.machine.mteId), s.owned);
+  for (const s of steps) add(machineIdOf(s.machine), s.owned);
   return new Map([...owned].sort(([a], [b]) => compareMachineId(a, b)));
 }
 
@@ -278,7 +279,7 @@ export function partMachine(
   },
 ): BomMachine | 'crafting table' | null {
   if (mapId === 'crafting') return 'crafting table';
-  if (mapId === 'furnace') return { mteId: PSEUDO_MACHINES.FURNACE, name: 'Furnace', tier: 0, source: 'owned' };
+  if (mapId === 'furnace') return { mteId: PSEUDO_MACHINES.FURNACE, name: 'Furnace', tier: 0, source: 'owned', machineId: MC_MACHINES.FURNACE };
   const amps = pack.maps.get(mapId)?.amps ?? 1;
   const runs = machinesForMap(pack, mapId)
     .filter((m) => m.kind === 'multiblock' || (m.kind === 'basic' && tierOf(m) <= opts.groupTier && (V[tierOf(m)] as number) * amps >= r.euPerTick));
@@ -286,7 +287,8 @@ export function partMachine(
   const highest = (a: Machine, b: Machine): number => tierOf(b) - tierOf(a) || compareMachineId(a.id, b.id);
   const lowest = (a: Machine, b: Machine): number => tierOf(a) - tierOf(b) || compareMachineId(a.id, b.id);
   const as = (m: Machine | undefined, source: BomMachine['source']): BomMachine | undefined =>
-    m === undefined ? undefined : { mteId: m.mteId, name: m.name, tier: tierOf(m), source };
+    // a payload machine names itself; `mteId` is only the legacy number (`NO_MTE_ID` outside gt and mc)
+    m === undefined ? undefined : { mteId: mteIdOr(m.id), name: m.name, tier: tierOf(m), source, machineId: m.id };
   const multis = (list: Machine[]): Machine[] => list.filter((m) => m.kind === 'multiblock')
     .sort((a, b) => Number(!(opts.multiblocks?.has(a.id) ?? true)) - Number(!(opts.multiblocks?.has(b.id) ?? true)) || compareMachineId(a.id, b.id));
   return as(runs.filter((m) => (opts.owned.get(m.id) ?? 0) > 0).sort(highest)[0], 'owned')

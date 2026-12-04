@@ -98,7 +98,10 @@ public final class Exporter {
     /**
      * Seeds the item table, runs every section not named in {@code -Dgtnhplanner.skipSections}, then writes the items
      * and the manifest. A required section that throws aborts the export with that error; an optional one is
-     * recorded in {@code failedSections} with a warning.
+     * recorded in {@code failedSections} with a warning. A {@link LinkageError} (see {@link ApiMismatch}) means the
+     * pack's GregTech does not match the API the exporter was compiled against: it is reported by its missing class
+     * or member — an optional section by a warning, a required one as the single message of the thrown
+     * {@link IllegalStateException}, not a linkage stack trace.
      */
     public void runAll() throws Exception {
         ExportContext ctx = new ExportContext(dir);
@@ -129,13 +132,25 @@ public final class Exporter {
             try {
                 section.export(ctx);
             } catch (Throwable t) {
-                if (!section.optional()) {
+                String missing = ApiMismatch.describe(t);
+                if (missing != null) {
+                    String message = "section " + name + " does not match this pack's API: " + missing;
+                    failedSections.add(name);
+                    ctx.warn(message);
+                    if (!section.optional()) {
+                        // one clear message, not the linkage stack trace
+                        ExporterMod.LOG.error(message);
+                        throw new IllegalStateException(message);
+                    }
+                    ExporterMod.LOG.warn(message);
+                } else if (!section.optional()) {
                     ExporterMod.LOG.error("required section " + name + " failed", t);
                     throw t;
+                } else {
+                    failedSections.add(name);
+                    ExporterMod.LOG.warn("optional section " + name + " failed", t);
+                    ctx.warn("section " + name + " failed: " + t);
                 }
-                failedSections.add(name);
-                ExporterMod.LOG.warn("optional section " + name + " failed", t);
-                ctx.warn("section " + name + " failed: " + t);
             } finally {
                 sectionMillis.put(name, millisSince(t0));
             }
