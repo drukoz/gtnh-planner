@@ -22,7 +22,7 @@ import { isFluidKey, type StuffKey } from '../../shared/keys.ts';
 import type { LpRecipe } from './candidates.ts';
 import type { LpModel, LpRow } from './lp.ts';
 import { poolKey, type BuildModel, type MachineOption } from './machine-options.ts';
-import { compareMachineId, legacyMteId, type MachineId } from '../../shared/ids.ts';
+import { compareMachineId, type MachineId } from '../../shared/ids.ts';
 import { sig9 } from './round.ts';
 import { STEP_BIG_M, type MainLp } from './solve.ts';
 
@@ -290,9 +290,9 @@ interface Usable { o: MachineOption; index: number; pool: string }
 /** A step recipe of the main LP (`kind: 'recipe'`) with its options and sharing key. */
 interface Step { j: number; r: LpRecipe; options: readonly MachineOption[]; key: string; usable: Usable[] }
 
-/** The pool of a step on `o`: `poolKey(o, key)` with `model.share`, else one of its own. */
+/** The pool of a step on `o`: `poolKey(o, key)` with `model.share`, else one of its own (the option named by its id, as `poolKey` names it). */
 function poolOf(model: BuildModel, id: string, key: string, o: MachineOption): string {
-  return model.share ? poolKey(o, key) : `${id}#${legacyMteId(o.id)}:${o.tier}`;
+  return model.share ? poolKey(o, key) : `${id}#${o.id}:${o.tier}`;
 }
 
 /** The step recipes of `input.lp`, in column (id) order. */

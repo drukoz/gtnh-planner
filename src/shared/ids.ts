@@ -112,6 +112,16 @@ export function machineIdOfLegacy(mteId: number): MachineId {
   throw new RangeError(`no machine for legacy mteId ${mteId}, expected -3, -2, -1 or a non-negative integer`);
 }
 
+/**
+ * The machine a payload names (a plan step's `machine`, one of `PlanStep.reused.others`, a `BomMachine`): its
+ * `machineId`, which every planner fills from this change on, and for a plan saved before that `machineIdOfLegacy(mteId)`.
+ * A payload machine with `NO_MTE_ID` and no `machineId` names nothing — a plan saved before `machineId` never named a
+ * machine outside `gt` and `mc` — so this throws only on data that was never a plan.
+ */
+export function machineIdOf(machine: { mteId: number; machineId?: MachineId }): MachineId {
+  return machine.machineId ?? machineIdOfLegacy(machine.mteId);
+}
+
 /** The namespace rank: 'mc' 0, 'gt' 1, anything else 2. */
 function nsRank(ns: Namespace): number {
   if (ns === MC_NS) return 0;

@@ -8,7 +8,7 @@
 import { formatNumber, formatRate } from '../../shared/format.ts';
 import { V, tierName } from '../../shared/gt/tiers.ts';
 import { isFluidKey, type StuffKey } from '../../shared/keys.ts';
-import { isPseudoMachineId, machineIdOfLegacy, type MachineId } from '../../shared/ids.ts';
+import { isPseudoMachineId, machineIdOf, type MachineId } from '../../shared/ids.ts';
 import { machineIdsForMap, machineOf } from '../pack/lookup.ts';
 import { indexPlan, issueText, noteWarningCode, type PlanIssue } from '../../shared/plan/balance.ts';
 import { machineGroups } from '../../shared/plan/pools.ts';
@@ -179,7 +179,7 @@ export function powerSummary(steps: PlanStep[], opts: { sharedByType?: boolean }
   if (opts.sharedByType === true) {
     const byType = new Map<MachineId, { count: number; euPerTick: number }>();
     for (const step of steps) {
-      const id = machineIdOfLegacy(step.machine.mteId);
+      const id = machineIdOf(step.machine);
       const type = byType.get(id);
       if (type === undefined) byType.set(id, { count: step.count, euPerTick: step.euPerTick });
       else {
@@ -200,11 +200,11 @@ export function powerSummary(steps: PlanStep[], opts: { sharedByType?: boolean }
       for (const step of group) euPerTick = Math.max(euPerTick, step.euPerTick);
       peak += Math.max(0, first.count - (first.reused?.units?.length ?? 0)) * euPerTick;
       for (const step of group) {
-        const id = machineIdOfLegacy(step.machine.mteId);
+        const id = machineIdOf(step.machine);
         for (const u of step.reused?.units ?? []) onUnit(id, u, step.euPerTick);
         for (const o of step.reused?.others ?? []) {
           if (o.units === undefined) peak += o.count * o.euPerTick;
-          else for (const u of o.units) onUnit(machineIdOfLegacy(o.mteId), u, o.euPerTick);
+          else for (const u of o.units) onUnit(machineIdOf(o), u, o.euPerTick);
         }
       }
     }
@@ -1623,7 +1623,7 @@ function unavoidableUses(
 function unitBuild(pack: Pack, model: BuildModel, step: PlanStep): number | null {
   const recipe = pack.recipeById.get(step.recipeId);
   const use = recipe === undefined ? undefined : { recipe, tier: step.machine.tier };
-  return machineBuildCost(exportPack(pack), model.prices, machineOf(pack, machineIdOfLegacy(step.machine.mteId)), use);
+  return machineBuildCost(exportPack(pack), model.prices, machineOf(pack, machineIdOf(step.machine)), use);
 }
 
 /**
@@ -1656,14 +1656,14 @@ interface NewMachines { id: MachineId; name: string; count: number; each: number
 function newMachinesOf(pack: Pack, model: BuildModel, steps: readonly PlanStep[], made: MakeNResult | undefined): NewMachines[] {
   if (made !== undefined) {
     return made.addedMachines.flatMap(({ id, count }) => {
-      const step = steps.find((s) => machineIdOfLegacy(s.machine.mteId) === id);
+      const step = steps.find((s) => machineIdOf(s.machine) === id);
       return step === undefined ? [] : [{ id, name: step.machine.name, count, each: unitBuild(pack, model, step) }];
     });
   }
   return machineGroups(steps).flatMap((group) => {
     const first = group[0] as PlanStep;
     const count = first.count - first.owned;
-    const id = machineIdOfLegacy(first.machine.mteId);
+    const id = machineIdOf(first.machine);
     if (count <= 0 || first.handCraft || isPseudoMachineId(id)) return [];
     return [{ id, name: first.machine.name, count, each: unitBuild(pack, model, first) }];
   });
@@ -1761,7 +1761,7 @@ function addBuildNotes(pack: Pack, settings: PlanSettings, model: BuildModel, st
     if (built !== undefined && step.machine.tier === built.tier) {
       step.warnings.push(`Built at ${tierName(built.tier)}, not ${tierName(built.wanted)}: ${built.why}`);
     }
-    if (onlyRequired && machineOf(pack, machineIdOfLegacy(step.machine.mteId))?.kind === 'multiblock') {
+    if (onlyRequired && machineOf(pack, machineIdOf(step.machine))?.kind === 'multiblock') {
       step.warnings.push(`A multiblock is needed: nothing else makes ${stepProductName(pack, step)}`);
     }
   }
@@ -1789,7 +1789,7 @@ export function deliberateSplits(steps: readonly PlanStep[], flows: readonly Pla
   const index = indexPlan({ steps, flows, warnings: [], rawInputs });
   const byId = new Map(steps.map((s) => [s.id, s]));
   const stepOf = (id: string): PlanStep => byId.get(id) as PlanStep;
-  const onNoMachine = (s: PlanStep): boolean => s.handCraft || isPseudoMachineId(machineIdOfLegacy(s.machine.mteId));
+  const onNoMachine = (s: PlanStep): boolean => s.handCraft || isPseudoMachineId(machineIdOf(s.machine));
   const fullness = (s: PlanStep): number => {
     const pool = s.pool;
     return pool === undefined ? s.utilization : steps.filter((t) => t.pool?.id === pool.id).reduce((sum, t) => sum + t.utilization, 0);
