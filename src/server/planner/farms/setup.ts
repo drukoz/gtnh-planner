@@ -3,7 +3,7 @@
 // build at the line's tier, at the energy hatch tier of its farm settings, and the Crop Manager of the settings' tier the
 // group owns or can make. A Make N batch runs on owned farms only. Pure: the synthetic recipes are farms/recipes.ts's.
 
-import { compareMachineId, legacyMteId, machineIdOfLegacy, type MachineId } from '../../../shared/ids.ts';
+import { compareMachineId, legacyMteId, machineIdOfLegacy, mteIdOr, NO_MTE_ID, type MachineId } from '../../../shared/ids.ts';
 import { defaultFarmSettings, type FarmSettings } from '../../../shared/types/farm.ts';
 import type { Pack } from '../../../shared/types/pack.ts';
 import type { PlanContext, PlanSettings } from '../../../shared/types/plan.ts';
@@ -31,13 +31,22 @@ function treeFarms(pack: Pack): MachineId[] {
 }
 
 /**
+ * The Tree Growth Simulators the farm setup can name, in `compareMachineId` order. A farm's machines are export data and
+ * stay numeric (like `BlockRef.mteId`), keyed by the world scan's counts, so a simulator of another mod is no farm: a
+ * machine outside `gt` and `mc` has no legacy mteId and is never one the line may use, owned or built.
+ */
+function farmTreeSimulators(pack: Pack): MachineId[] {
+  return treeFarms(pack).filter((id) => mteIdOr(id) !== NO_MTE_ID);
+}
+
+/**
  * The farm machines of the context the line may own (sorted mteIds, each once): its Tree Growth Simulators and Crop
  * Managers of `ctx.ownedMachines` with a count. All `farmSetup` reads of the context beside the basis, so a line's pricing
  * is memoized by them (pricing.ts); what the settings own (`ownedManual`, `reuseOwned`, `declineReuse`) is in its
  * settings hash already.
  */
 export function ownedFarmMachines(pack: Pack, ctx: PlanContext): number[] {
-  const farms = new Set([...treeFarms(pack).map(legacyMteId), ...CROP_MANAGER_MTE_IDS]);
+  const farms = new Set([...farmTreeSimulators(pack).map(legacyMteId), ...CROP_MANAGER_MTE_IDS]);
   return [...new Set(ctx.ownedMachines.filter((m) => m.count > 0 && farms.has(m.mteId)).map((m) => m.mteId))].sort((a, b) => a - b);
 }
 
@@ -61,7 +70,7 @@ export function farmSetup(pack: Pack, settings: PlanSettings, ctx: PlanContext, 
   let tgs: FarmSetup['tgs'] = null;
   if (farms.kinds.includes('tgs')) {
     const built = basis.env.multiblocks;   // absent: every multiblock counts as built (`PlanEnv.multiblocks`)
-    const machines = treeFarms(pack).filter((id) => has(legacyMteId(id)) || (rate && (built === undefined || built.has(id))))
+    const machines = farmTreeSimulators(pack).filter((id) => has(legacyMteId(id)) || (rate && (built === undefined || built.has(id))))
       .sort((a, b) => Number(has(legacyMteId(b))) - Number(has(legacyMteId(a))) || compareMachineId(a, b));
     if (machines.length > 0) tgs = { tier: Math.min(farms.tgs.tier, basis.tier), machines: machines.map(legacyMteId) };
   }

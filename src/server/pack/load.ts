@@ -10,8 +10,14 @@
 // `readJsonl` streams them line by line. Structural damage (bad gzip, bad JSON, a line count that differs from the
 // manifest, an index that points nowhere) fails with the file and line instead of returning a half-loaded pack;
 // recoverable oddities become `pack.warnings`, and so does an item the crop table names but the loader cannot resolve
-// (crops.ts). The crop table's inline items join `pack.items` after every item line, as crop items that no wildcard,
-// ore name, circuit stand-in or recipe of the export ever sees (crops.ts).
+// (crops.ts). A file of a section the manifest lists in `failedSections` or `skippedSections` is absent, reads as no
+// lines, and adds one warning for its section (`SECTION_FILES`). The crop table's inline items join `pack.items` after
+// every item line, as crop items that no wildcard, ore name, circuit stand-in or recipe of the export ever sees
+// (crops.ts).
+//
+// `loadPack` reads a pack of a whole directory: an export, plus the NEI recipe dump of `<dir>/nei/` merged into it, and
+// a directory whose manifest is `NEI_DUMP_FORMAT` as a pack of its own (nei.ts, architecture §6.3 entry 56). An export
+// without `nei/` loads exactly as before: same items, same recipe ids, same machines, and no NEI warning.
 
 import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
@@ -24,13 +30,15 @@ import { fluidKey, itemKey, type FluidKey, type ItemKey } from '../../shared/key
 import type { Fluid, Item, Pack, PackManifest, RecipeMapInfo } from '../../shared/types/pack.ts';
 import { cropTable } from './crops.ts';
 import {
-  EXPORT_FILES, EXPORT_FORMAT, EXPORT_FORMAT_V1, OPTIONAL_EXPORT_FILES,
-  type ExportFileKey, type ExportLineTypes, type ItemLine, type ManifestFile, type RecipeMapLine,
+  EXPORT_FILES, EXPORT_FORMAT, EXPORT_FORMAT_V1, OPTIONAL_EXPORT_FILES, SECTION_FILES,
+  type ExportFileKey, type ExportLineTypes, type FluidLine, type ItemLine, type ManifestFile, type RecipeMapLine,
 } from './format.ts';
 import { buildIndices, buildMachinesByMap, deriveFurnaceRecipes } from './indices.ts';
 import { PSEUDO_MACHINE_ENTRIES, toMachine, toStructure } from './machines.ts';
 import { aliasesOf, normalizeMapId } from './map-aliases.ts';
 import { buildMaterials } from './materials.ts';
+import { buildNeiPack, isNeiDumpDir, mergeNeiDump } from './nei.ts';
+import { NEI_SUBDIR } from './nei-format.ts';
 import { nbtHash } from './recipe-id.ts';
 import { benchVariants } from './bench-tools.ts';
 import { assemblyLineRecipe, craftingRecipe, furnaceEntry, furnaceRecipe, gtRecipe, RecipeCollector, type FurnaceEntry } from './recipes.ts';
@@ -62,6 +70,11 @@ export class ExportFormatError extends Error {
 /** Where `buildPack` reads an export from: a directory (`dirSource`) or line arrays in memory (`memorySource`). */
 export interface ExportSource {
   readonly manifest: ManifestFile;
+  /**
+   * Warnings the source itself raises before a line is read (`dirSource`: the sections whose files it reads as empty);
+   * `buildPack` starts `pack.warnings` with them.
+   */
+  readonly warnings?: readonly string[];
   has(file: ExportFileKey): boolean;
   /** The lines of `file` numbered from 1; nothing for a file the source does not have. */
   lines<K extends ExportFileKey>(file: K): AsyncIterable<{ line: number; value: ExportLineTypes[K] }>;
@@ -78,15 +91,15 @@ export interface LoadContext {
   readonly standIns?: ReadonlyMap<ItemKey, readonly ItemKey[]>;
 }
 
-function messageOf(err: unknown): string {
+export function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isMissing(err: unknown): boolean {
+export function isMissing(err: unknown): boolean {
   return isPlainObject(err) && err.code === 'ENOENT';
 }
 
@@ -188,19 +201,37 @@ async function* arrayLines<T>(values: readonly T[]): AsyncGenerator<{ line: numb
   for (const value of values) yield { line: ++line, value };
 }
 
+/** Each export file → the sections that write it, in the order of `SECTION_FILES` (used by `dirSource`). */
+const SECTION_OF_FILE: ReadonlyMap<ExportFileKey, readonly string[]> = new Map(
+  FILE_KEYS.map((key) => [key, Object.entries(SECTION_FILES).filter(([, files]) => files.includes(key)).map(([name]) => name)] as const),
+);
+
 /**
- * An export directory: `manifest.json` must name `EXPORT_FORMAT`, and every file of `EXPORT_FILES` except
- * `OPTIONAL_EXPORT_FILES` must exist (an absent optional file reads as no lines).
+ * An export directory: `manifest.json` must name `EXPORT_FORMAT`, and every file of `EXPORT_FILES` must exist, except
+ * one of `OPTIONAL_EXPORT_FILES` and one that a section the manifest lists in `failedSections` or `skippedSections`
+ * would have written (`SECTION_FILES`: a section that failed on another GTNH version wrote none of its files). Both
+ * read as no lines, the latter with one warning per section; every other missing file fails the export.
  */
 export async function dirSource(dir: string): Promise<ExportSource> {
   const manifest = await readManifest(dir);
+  const brokenSections = new Set<string>([...(manifest.failedSections ?? []), ...(manifest.skippedSections ?? [])]);
   const present = new Set<ExportFileKey>();
+  const warnings: string[] = [];
+  const warned = new Set<string>();
   for (const key of FILE_KEYS) {
-    if (await isFile(join(dir, EXPORT_FILES[key]))) present.add(key);
-    else if (!OPTIONAL_EXPORT_FILES.includes(key)) throw new ExportFormatError(EXPORT_FILES[key], 0, 'required file is missing');
+    if (await isFile(join(dir, EXPORT_FILES[key]))) {
+      present.add(key);
+      continue;
+    }
+    if (OPTIONAL_EXPORT_FILES.includes(key)) continue;
+    const section = SECTION_OF_FILE.get(key)?.find((name) => brokenSections.has(name));
+    if (section === undefined) throw new ExportFormatError(EXPORT_FILES[key], 0, 'required file is missing');
+    if (warned.has(section)) continue;
+    warned.add(section);
+    warnings.push(`section ${section} failed in the exporter; its files load empty`);
   }
   return {
-    manifest,
+    manifest, warnings,
     has: (file) => present.has(file),
     lines: <K extends ExportFileKey>(file: K) =>
       present.has(file) ? dirLines<K>(join(dir, EXPORT_FILES[file]), manifest.counts[file]) : arrayLines<ExportLineTypes[K]>([]),
@@ -352,7 +383,7 @@ function newLoadState(src: ExportSource): LoadState {
     machineByMteId: new Map(), materials: new Map(),
     worldgen: { dimensions: [], veins: [], fluidSources: [], capabilities: [], byproducts: {} },
     nameOf: (key) => items.get(key)?.name ?? fluids.get(key)?.name ?? key,
-    fluidContainers: [], warnings: [],
+    fluidContainers: [], warnings: [...(src.warnings ?? [])],
   };
   const warn = (message: string): void => {
     pack.warnings.push(message);
@@ -376,7 +407,8 @@ async function eachLine<K extends ExportFileKey>(src: ExportSource, file: K, fn:
   }
 }
 
-function toItem(line: ItemLine, key: ItemKey): Item {
+/** An item line with its key (shared with the NEI dump loader, nei.ts). */
+export function toItem(line: ItemLine, key: ItemKey): Item {
   const item: Item = { key, id: line.id, meta: line.m, name: line.dn || line.un || key, oreDict: line.od ? [...line.od] : [] };
   if (line.nbt) item.nbt = line.nbt;
   if (line.gtPrefix && line.gtMat) item.gt = { prefix: line.gtPrefix, material: line.gtMat, amount: line.gtAmt ?? GT_M };
@@ -385,6 +417,14 @@ function toItem(line: ItemLine, key: ItemKey): Item {
     item.electric = { maxCharge, tier, canProvideEnergy };
   }
   return item;
+}
+
+/** A fluid line (shared with the NEI dump loader, nei.ts); the caller has checked its `id`. */
+export function toFluid(line: FluidLine): Fluid {
+  return {
+    key: fluidKey(line.id), id: line.id, name: line.dn || line.un || line.id, temperature: line.temp,
+    gas: line.gas === true, molten: line.id.startsWith('molten.'),
+  };
 }
 
 async function readItems({ src, pack, ctx }: LoadState): Promise<void> {
@@ -404,9 +444,7 @@ async function readFluids({ src, pack, ctx }: LoadState): Promise<void> {
       ctx.warn(`${EXPORT_FILES.fluids}:${n}: duplicate fluid ${key} ignored, the first line wins`);
       return;
     }
-    pack.fluids.set(key, {
-      key, id: line.id, name: line.dn || line.un || line.id, temperature: line.temp, gas: line.gas === true, molten: line.id.startsWith('molten.'),
-    });
+    pack.fluids.set(key, toFluid(line));
   });
 }
 
@@ -656,7 +694,19 @@ export async function buildPack(src: ExportSource): Promise<Pack> {
   return state.pack;
 }
 
-/** Loads the export in `exportDir` (architecture §6.2). Throws `ExportFormatError` for a broken export. */
-export async function loadPack(exportDir: string): Promise<Pack> {
-  return buildPack(await dirSource(exportDir));
+/**
+ * Loads the pack in `dir` (architecture §6.2, §6.3 entry 56):
+ * - a directory whose `manifest.json` has `NEI_DUMP_FORMAT` is an NEI recipe dump and becomes a pack of its own
+ *   (`buildNeiPack`, nei.ts);
+ * - else the export in `dir`, and when `<dir>/nei/` holds a dump (`NEI_SUBDIR`, read after the export's own files) its
+ *   recipes, processes and machines are merged into it (`mergeNeiDump`, nei.ts).
+ *
+ * Throws `ExportFormatError` for a broken export or dump.
+ */
+export async function loadPack(dir: string): Promise<Pack> {
+  if (await isNeiDumpDir(dir)) return buildNeiPack(dir);
+  const pack = await buildPack(await dirSource(dir));
+  const neiDir = join(dir, NEI_SUBDIR);
+  if (await isNeiDumpDir(neiDir)) await mergeNeiDump(pack, neiDir);
+  return pack;
 }

@@ -69,8 +69,16 @@ export interface ModeResult {
 // ---- Dispatch ----
 
 /**
- * How far apart units' item ports must be in each mode (Task 5 `placeUnits`): direct may share, routed and AE2 may not.
+ * The widest apart units' item ports must be in each mode (Task 5 `placeUnits`): direct may share, routed may not.
  * EnderIO may share too: each face of a conduit is set on its own, so the N and S machines may share a spine cell.
+ *
+ * AE2 asks for 2 because of the full-block ME Interface it stands on the spine cell in front of each port: the interface
+ * pushes its pattern's output into *every* inventory face-adjacent to it (feed-rules R12), so an interface that touches
+ * two machines feeds the wrong one. A multiblock's machine blocks fill the row cells beside its port's column, so a
+ * neighbour one column away puts its interface face-adjacent to that multiblock's controller / input bus beside its own
+ * machine — hence a gap of 2 around every multiblock port. A one-column machine has nothing beside its port, so
+ * `arrange.unitSpacing` lowers the gap to 1 between single blocks: the neighbour's interface in the opposite row stands
+ * behind the machine, diagonally, and touches only its own.
  */
 export const PORT_SPACING: Readonly<Record<LogisticsMode, 0 | 1 | 2>> = Object.freeze({ direct: 0, routed: 1, ae2: 2, enderio: 0 });
 

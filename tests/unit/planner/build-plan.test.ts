@@ -379,8 +379,8 @@ describe('machine tiers', () => {
    */
   const plates = (p: Partial<PlanSettings> = {}): PlanSettings => S({ target: 't:iron_plate@0', tier: 2, amount: 60, stepCharge: 0.02, ...p });
   const oneMvBender = owning({ mteId: 102, count: 1 });
-  const LV_TIER = { tier: 1, mteId: 101, name: 'Basic Bending Machine', machines: 5, owned: 0, build: 80 };
-  const MV_TIER = { tier: 2, mteId: 102, name: 'Advanced Bending Machine', machines: 3, owned: 1, build: null, unbuildable: 'no recipe in this pack' };
+  const LV_TIER = { tier: 1, mteId: 101, name: 'Basic Bending Machine', machineId: 'gt:101', machines: 5, owned: 0, build: 80 };
+  const MV_TIER = { tier: 2, mteId: 102, name: 'Advanced Bending Machine', machineId: 'gt:102', machines: 3, owned: 1, build: null, unbuildable: 'no recipe in this pack' };
 
   it('lists the eligible tiers of a step', async () => {
     // The owned Advanced Bending Machine (no recipe makes it: it can serve, not be built) does 0.4 runs/s and 3 new Basic

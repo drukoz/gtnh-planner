@@ -69,7 +69,7 @@ export function LandingPage(): ReactElement {
         <p>Nothing from the game ships with the planner. Recipes, textures and worlds come from your own copy of the pack and stay on the computer that runs the planner.</p>
       </section>
       <footer className="landing-footer">
-        <p className="muted">Made for GregTech: New Horizons 2.9 on Minecraft 1.7.10. A fan-made tool, not affiliated with the GTNH team or Mojang.</p>
+        <p className="muted">Made for GregTech: New Horizons on Minecraft 1.7.10. A fan-made tool, not affiliated with the GTNH team or Mojang.</p>
       </footer>
     </main>
   );

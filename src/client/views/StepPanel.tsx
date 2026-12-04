@@ -27,6 +27,7 @@ import { ItemIcon } from '../components/ItemIcon.tsx';
 import { amountWords, mapName, SwapRecipe } from '../components/SwapRecipe.tsx';
 import { formatDuration, formatNumber, formatPercent, formatRate } from '../format.ts';
 import { endHoverFlowFocus, hoverFlowFocus } from '../state/flow-focus.ts';
+import { machineKeyOf } from '../state/machine-key.ts';
 import {
   chanceTag, flowEdgeId, haveSupplyPatch, importInsteadPatch, importWords, LEAF_WORD, machineReadout, makeHerePatch, ocChips, ocLines, optionPatch,
   optionSlotKey, powerShare, recipeSlots, recipeStats, reusePatch, stackText, tierText, useOnlyPatch, type RecipeSlot,
@@ -535,6 +536,8 @@ export function reusedText(step: PlanStep, opts: { base?: boolean; names?: Plan[
 function ReuseSection(props: { step: PlanStep; plan: Plan; settings: PlanSettings; base: boolean; patch: Patch }): ReactElement | null {
   const { step, plan, settings, patch } = props;
   const { mteId, name } = step.machine;
+  // "Reuse machines we have" off for one machine type is a setting of the planner, and the settings' machine lists are the pack's
+  // GT machines, named by their mteId (architecture §11 entry 55); this is the one place a machine is still named by that number.
   const declined = (settings.declineReuse ?? []).includes(mteId);
   const others = step.reused?.others ?? [];
   // With "Reuse machines we have" off nothing is reused, whatever a machine type's own switch says.
@@ -545,8 +548,9 @@ function ReuseSection(props: { step: PlanStep; plan: Plan; settings: PlanSetting
     <section className="flow-panel-section">
       <h4 className="flow-panel-title">Reuse</h4>
       {reused !== null && <p>{reused}</p>}
-      {/* Owned machines of the step's other tiers that run it beside its own (plan 12). */}
-      {others.map((o) => <p key={`${o.mteId}:${o.tier}`}>{reuseLine(o, opts)}</p>)}
+      {/* Owned machines of the step's other tiers that run it beside its own (plan 12), each by its own machine id (M3b: two machines
+          of another mod share the placeholder mteId, so the tier alone would not tell their lines apart). */}
+      {others.map((o) => <p key={`${machineKeyOf(o)}:${o.tier}`}>{reuseLine(o, opts)}</p>)}
       {(step.owned > 0 || declined) && (
         <label className="check">
           <input type="checkbox" name="reuse" checked={!declined} onChange={(e) => patch(reusePatch(settings, mteId, e.currentTarget.checked))} />
@@ -591,7 +595,8 @@ export function MachineTierSection(props: { step: PlanStep; settings: PlanSettin
         Auto
       </label>
       {tiers.map((t) => (
-        <label key={t.tier} className="check">
+        // keyed by the machine's id and its tier (M3b): two machines of another mod run one recipe at one tier, and the tier alone is not a key
+        <label key={`${machineKeyOf(t)}:${t.tier}`} className="check">
           <input type="radio" name={name} checked={t.pinned === true} onChange={() => choose(t.tier)} />
           {tierChoiceText(t)}
         </label>

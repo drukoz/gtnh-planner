@@ -3,7 +3,7 @@
 // materials, plus those base materials summed, each saying which lines need it. `expandBomLines` gives Plan 5's layout
 // parts the same breakdown.
 
-import { compareMachineId, isPseudoMachineId, machineIdOfLegacy, type MachineId } from '../../shared/ids.ts';
+import { compareMachineId, isPseudoMachineId, machineIdOf, type MachineId } from '../../shared/ids.ts';
 import { isFluidKey, parseItemKey, type StuffKey } from '../../shared/keys.ts';
 import { machineGroups } from '../../shared/plan/pools.ts';
 import type { Machine, Pack } from '../../shared/types/pack.ts';
@@ -272,7 +272,7 @@ export async function buildBom(
   // the pool's
   for (const group of machineGroups(steps)) {
     const step = group[0]!;
-    const id = machineIdOfLegacy(step.machine.mteId);
+    const id = machineIdOf(step.machine);
     const machine = isPseudoMachineId(id) ? undefined : machineOf(pack, id);
     if (machine !== undefined && !(makeN && typesSeen.has(id))) {
       typesSeen.add(id);
@@ -495,7 +495,7 @@ function madeParts(pack: Pack, lines: readonly BomLine[], x: Expansion, book: Re
 } {
   const steps = x.steps ?? [];
   const owned = ownedForParts(x.ctx, x.settings, steps);
-  const line = new Set(steps.filter((s) => s.count > s.owned).map((s) => machineIdOfLegacy(s.machine.mteId)).filter((id) => !isPseudoMachineId(id)));
+  const line = new Set(steps.filter((s) => s.count > s.owned).map((s) => machineIdOf(s.machine)).filter((id) => !isPseudoMachineId(id)));
   const reach = (start: StuffKey): Set<StuffKey> => {
     const seen = new Set<StuffKey>();
     const stack = [start];
