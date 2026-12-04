@@ -11,6 +11,12 @@ import { runCli } from '../../helpers/run-cli.ts';
 const env = { GTNH_PLANNER_CONFIG: undefined };
 const tmp = () => mkdtemp(join(tmpdir(), 'gp-diff-'));
 
+// The CLI is a Node 24 program: `npm run pack:diff` runs `node src/server/cli/pack-diff.ts`, which needs native
+// `.ts` entry execution and `import.meta.main` (package.json engines: `>=24.10.0 <25`). `run-cli` spawns that same
+// command, so these CLI tests need Node 24 too; they are skipped on an older runner, exactly like the CLI tests in
+// tests/unit/cli/pack-info.test.ts, which the older Node breaks the same way.
+const NODE_MAJOR = Number(process.versions.node.split('.')[0]);
+
 const M = 3628800;
 const item = (id: string, m: number, dn: string) => ({ id, m, dn, gtPrefix: 'ingot', gtMat: 'Iron', gtAmt: M });
 const map = (id: string, recipes: number) => ({ id, dn: id, amps: 1, recipes });
@@ -112,7 +118,7 @@ async function loadPackOf(spec: ExportSpec): Promise<Pack> {
   return loadPack(await makeExport(join(await tmp(), 'p'), spec));
 }
 
-describe('pack-diff CLI', () => {
+describe.skipIf(NODE_MAJOR < 24)('pack-diff CLI', () => {
   it('prints a plain-text diff of two export dirs', async () => {
     const root = await tmp();
     const dirA = await makeExport(join(root, 'old'), oldSpec());
