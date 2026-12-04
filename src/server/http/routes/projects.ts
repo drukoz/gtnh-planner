@@ -9,6 +9,7 @@
 import type { IncomingMessage } from 'node:http';
 import type { AppContext } from '../../app.ts';
 import { exportDirFor } from '../../config.ts';
+import { packCacheKeyOf } from '../../pack/profiles.ts';
 import { COMPARE_TIME_LIMIT_SECONDS, compareModes, compareRunnerFor, modeSettings } from '../../planner/compare.ts';
 import { objectiveOf } from '../../planner/objective.ts';
 import { emptyContext, planCacheKey, planLine, PlanCache, settingsHash } from '../../planner/plan.ts';
@@ -192,7 +193,7 @@ function withRead(pack: Pack, settings: PlanSettings, planned: Plan, read: Cross
 
 /**
  * The project's plan as the planner makes it, before `planFinish` (architecture §11.16), from the app's plan cache:
- * keyed by export, scan, base and settings hash, and computed on a miss in the world context the
+ * keyed by export (with the mod profiles its pack was loaded with), scan, base and settings hash, and computed on a miss in the world context the
  * `app.services.planContext` hook gives (read at that moment; `emptyContext()` without one). The plan names the
  * project's scan when it has one. `HttpError(503, 'no-export')` when no recipe export is active.
  *
@@ -209,7 +210,9 @@ export async function planForProject(app: AppContext, project: Project, opts: { 
   const pack = await app.pack();
   const exportId = pack.manifest.exportId;
   const { scanId, baseId } = project.world;
-  const planKey = planCacheKey(settingsHash(settings), exportId, scanId, baseId);
+  // the pack's element of the key carries the hash of the mod profiles it was loaded with (`packCacheKey`, task N3), so
+  // a profile the group edits makes the line planned again
+  const planKey = planCacheKey(settingsHash(settings), packCacheKeyOf(pack), scanId, baseId);
   let context: Promise<PlanContext> | undefined;
   const contextOf = (): Promise<PlanContext> => (context ??= contextFor(app, project));
   // On the app's planning thread when it has one (main.ts starts it), so this thread keeps answering (RUK-563).

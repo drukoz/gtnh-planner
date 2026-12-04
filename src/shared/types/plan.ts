@@ -463,6 +463,13 @@ export interface Plan {
   settingsHash: string; exportId: string; scanId?: string; tier: number; reachable: ReachableDim[]; unlocks: Array<{ key: StuffKey; text: string /* cheapest unlock, e.g. "Tungstate: End asteroids (HV) or Mars (T2 rocket, EV)" */ }>;
   steps: PlanStep[]; flows: PlanFlow[]; rawInputs: RawInput[]; byproducts: Product[];
   power: PowerSummary; buildList: BomLine[]; buildSteps: BuildStep[]; warnings: PlanWarning[];
+  // optional addition (multi-mod phase 2, the mod profiles, task N3)
+  /**
+   * The hash of the mod profiles the pack this plan was made from was loaded with (server/pack/profiles.ts), copied from
+   * `Pack.profilesHash`. It is the extra part of the pack element of this plan's cache keys (`packCacheKey`), so editing
+   * a profile plans the line again and lays it out again. Absent when the pack had no profiles.
+   */
+  profilesHash?: string;
   makeN?: { totalSeconds: number; leftovers: Product[] };
   // optional additions
   status?: 'ok' | 'empty' | 'infeasible';

@@ -3,12 +3,12 @@
 // materials, plus those base materials summed, each saying which lines need it. `expandBomLines` gives Plan 5's layout
 // parts the same breakdown.
 
-import { compareMachineId, isPseudoMachineId, machineIdOf, type MachineId } from '../../shared/ids.ts';
+import { compareMachineId, machineIdOf, type MachineId } from '../../shared/ids.ts';
 import { isFluidKey, parseItemKey, type StuffKey } from '../../shared/keys.ts';
 import { machineGroups } from '../../shared/plan/pools.ts';
 import type { Machine, Pack } from '../../shared/types/pack.ts';
 import { FREE_KEYS, type BomLine, type BomMade, type PlanContext, type PlanSettings, type PlanStep, type PlanWarning } from '../../shared/types/plan.ts';
-import { allMachineIds, allMachines, machineByMteId, machineOf } from '../pack/lookup.ts';
+import { allMachineIds, allMachines, machineByMteId, machineOf, needsNoBuildId } from '../pack/lookup.ts';
 import { PROGRAMMED_CIRCUIT_ID } from '../pack/recipes.ts';
 import { structureParts } from './build-cost.ts';
 import { buildCandidates, heldOption, keptOptions, type HeldAvoid, type LeafOracle, type LpRecipe, type PlanEnv } from './candidates.ts';
@@ -273,7 +273,7 @@ export async function buildBom(
   for (const group of machineGroups(steps)) {
     const step = group[0]!;
     const id = machineIdOf(step.machine);
-    const machine = isPseudoMachineId(id) ? undefined : machineOf(pack, id);
+    const machine = needsNoBuildId(pack, id) ? undefined : machineOf(pack, id);
     if (machine !== undefined && !(makeN && typesSeen.has(id))) {
       typesSeen.add(id);
       const n = step.count - step.owned;
@@ -495,7 +495,7 @@ function madeParts(pack: Pack, lines: readonly BomLine[], x: Expansion, book: Re
 } {
   const steps = x.steps ?? [];
   const owned = ownedForParts(x.ctx, x.settings, steps);
-  const line = new Set(steps.filter((s) => s.count > s.owned).map((s) => machineIdOf(s.machine)).filter((id) => !isPseudoMachineId(id)));
+  const line = new Set(steps.filter((s) => s.count > s.owned).map((s) => machineIdOf(s.machine)).filter((id) => !needsNoBuildId(pack, id)));
   const reach = (start: StuffKey): Set<StuffKey> => {
     const seen = new Set<StuffKey>();
     const stack = [start];

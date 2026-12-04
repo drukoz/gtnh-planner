@@ -1,7 +1,8 @@
 // The loaded asset sources behind `/api/assets/*` (spec §3.8): the extracted-file index, the active export's texture
 // dump and the NEI icon import, each reloaded when its file changes, so `npm run extract-assets` and
-// `npm run import-nei-icons` take effect without a server restart. A new `npm run export` needs one, as for the
-// recipes: the server reads data/config.json (activeExportId) only at start. Nothing is read until the first request.
+// `npm run import-nei-icons` take effect without a server restart. A new export takes effect the same way: an export job
+// activates it in the running server and calls `reset` (U1a), which drops what is cached here, the export folder of the
+// texture dump included. Nothing is read until the first request.
 
 import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -64,6 +65,8 @@ export class AssetService {
   private current: AssetSources | null = null;
   private checkedAt = 0;
   private checking: Promise<AssetSources> | null = null;
+  /** Bumped by `reset`; a check that started before it publishes nothing, so a new export is not hidden behind an old read. */
+  private generation = 0;
 
   constructor(opts: AssetServiceOptions) {
     this.assetsDir = join(opts.dataDir, 'assets');
@@ -101,7 +104,25 @@ export class AssetService {
     return resolveCovers(await this.sources(), items);
   }
 
+  /**
+   * Drops everything cached, so the next `sources()` re-reads the asset index, the texture dump of the export folder that
+   * is active now, and the NEI icons: a new active export takes effect at once instead of at the next file check (U1a).
+   * A check that was already running keeps its answer for the callers that waited on it but publishes nothing, so it
+   * cannot hide the new export behind the folder it read.
+   */
+  reset(): void {
+    this.generation++;
+    this.indexSig = null;
+    this.dumpSig = null;
+    this.neiSig = null;
+    this.dump = null;
+    this.current = null;
+    this.checking = null;
+    this.checkedAt = 0;
+  }
+
   private async check(): Promise<AssetSources> {
+    const generation = this.generation;
     const exportDir = this.exportDir();
     const [indexSig, dumpFileSig, neiSig, pack] = await Promise.all([
       signatureOf(join(this.assetsDir, INDEX_FILE)),
@@ -144,12 +165,17 @@ export class AssetService {
       }
     }
 
-    this.current = { index: this.index, dump: this.dump, nei: this.nei, pack };
-    return this.current;
+    const sources: AssetSources = { index: this.index, dump: this.dump, nei: this.nei, pack };
+    if (generation === this.generation) this.current = sources;
+    return sources;
   }
 }
 
-/** The app's one asset service, kept in `app.services.assets` (created on first use). */
+/**
+ * The app's one asset service, kept in `app.services.assets` (created on first use). It also registers itself as
+ * `app.services.assetsReset`, so an export job that activated a new export can drop what this service cached of the old
+ * one (U1a).
+ */
 export function assetService(app: AppContext): AssetService {
   const existing = app.services.assets;
   if (existing instanceof AssetService) return existing;
@@ -166,5 +192,6 @@ export function assetService(app: AppContext): AssetService {
     pack: () => app.pack().then((pack) => pack, () => null),
   });
   app.services.assets = service;
+  app.services.assetsReset = () => service.reset();
   return service;
 }

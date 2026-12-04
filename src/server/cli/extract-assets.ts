@@ -65,6 +65,29 @@ class UsageError extends Error {}
 
 interface Options { help: boolean; server?: string; clientJar?: string; noClient: boolean; instance?: string; noPacks: boolean }
 
+/** What the extraction was asked for, the flags of `npm run extract-assets` after they were parsed. */
+export interface ExtractAssetsOptions {
+  /** The server folder (`--server`); the settings' `serverFolder` when null. */
+  server: string | null;
+  /** `--client-jar`; null when the flag is not given, so the settings and the launcher folders decide. */
+  clientJar: string | null;
+  /** `--no-client`: the jars alone, with the missing-vanilla warning. */
+  noClient: boolean;
+  /** `--instance`; null when not given, so the settings' `clientInstance` decides. */
+  instance: string | null;
+  /** `--no-packs`: the client instance's resource packs are left out. */
+  noPacks: boolean;
+}
+
+/** `home` is where the launcher jar candidates are looked for, `clientSha1` the sha1 a client jar must have. */
+export interface ExtractAssetsDeps {
+  config: AppConfig;
+  home?: string;
+  clientSha1?: string;
+  out?: (line: string) => void;
+  err?: (line: string) => void;
+}
+
 function parseOptions(argv: string[]): Options {
   let values: {
     help?: boolean; server?: string; 'client-jar'?: string; 'no-client'?: boolean; instance?: string; 'no-packs'?: boolean;
@@ -204,36 +227,21 @@ function packLines(s: ExtractSummary, noPacks: boolean, previous: PreviousRun | 
   return lines;
 }
 
-export async function main(
-  argv: string[],
-  deps: { config?: AppConfig; home?: string; clientSha1?: string; out?: (line: string) => void; err?: (line: string) => void } = {},
-): Promise<number> {
+/**
+ * The work of `npm run extract-assets` with its flags already parsed: the textures of `opts.server`'s mod jars, of the
+ * client jar and of the client instance's enabled resource packs go into `<dataDir>/assets`. The export job runs it as
+ * its texture step (U1a in `src/server/export/pipeline.ts`). Returns 0 extracted, 1 the extraction failed (the previous
+ * textures stay in place) and 2 bad settings, no usable client jar, or an instance whose `options.txt` is unreadable;
+ * every line goes to `deps.out` (the work) or `deps.err` (the warnings).
+ */
+export async function extractAssetsFor(opts: ExtractAssetsOptions, deps: ExtractAssetsDeps): Promise<number> {
   const out = deps.out ?? ((line: string) => { process.stdout.write(`${line}\n`); });
   const err = deps.err ?? ((line: string) => { process.stderr.write(`${line}\n`); });
   const fail = (message: string, code: number) => {
     err(message);
     return code;
   };
-
-  let opts: Options;
-  try {
-    opts = parseOptions(argv);
-  } catch (e) {
-    if (e instanceof UsageError) return fail(`${e.message}\n${USAGE}`, USAGE_ERROR);
-    throw e;
-  }
-  if (opts.help) {
-    out(USAGE);
-    return 0;
-  }
-
-  let config: AppConfig;
-  try {
-    config = deps.config ?? loadConfig();
-  } catch (e) {
-    if (e instanceof ConfigError) return fail(e.message, USAGE_ERROR);
-    throw e;
-  }
+  const config = deps.config;
   const given = opts.server ?? config.serverFolder;
   if (given === null) return fail(NO_SERVER, USAGE_ERROR);
   const server = resolve(given);
@@ -243,9 +251,9 @@ export async function main(
   if (opts.noClient) {
     err(NO_CLIENT_WARNING);
   } else {
-    const path = findClientJar({ flag: opts.clientJar ?? null, config: clientJarOf(config), home: deps.home ?? homedir() });
+    const path = findClientJar({ flag: opts.clientJar, config: clientJarOf(config), home: deps.home ?? homedir() });
     if (path === null) return fail(NO_CLIENT, USAGE_ERROR);
-    if (opts.clientJar !== undefined && !isFile(path)) return fail(`Client jar not found: ${path}`, USAGE_ERROR);
+    if (opts.clientJar !== null && !isFile(path)) return fail(`Client jar not found: ${path}`, USAGE_ERROR);
     let sha1: string;
     try {
       sha1 = await sha1File(path);
@@ -301,6 +309,46 @@ export async function main(
     err(`warning: ${pack}: ${path} is not a PNG (the game may still read it); left out`);
   }
   return 0;
+}
+
+/** Reads the flags and the settings, then runs `extractAssetsFor`; the exit code is the CLI's. */
+export async function main(
+  argv: string[],
+  deps: { config?: AppConfig; home?: string; clientSha1?: string; out?: (line: string) => void; err?: (line: string) => void } = {},
+): Promise<number> {
+  const out = deps.out ?? ((line: string) => { process.stdout.write(`${line}\n`); });
+  const err = deps.err ?? ((line: string) => { process.stderr.write(`${line}\n`); });
+  const fail = (message: string, code: number) => {
+    err(message);
+    return code;
+  };
+
+  let opts: Options;
+  try {
+    opts = parseOptions(argv);
+  } catch (e) {
+    if (e instanceof UsageError) return fail(`${e.message}\n${USAGE}`, USAGE_ERROR);
+    throw e;
+  }
+  if (opts.help) {
+    out(USAGE);
+    return 0;
+  }
+
+  let config: AppConfig;
+  try {
+    config = deps.config ?? loadConfig();
+  } catch (e) {
+    if (e instanceof ConfigError) return fail(e.message, USAGE_ERROR);
+    throw e;
+  }
+  return extractAssetsFor(
+    {
+      server: opts.server ?? null, clientJar: opts.clientJar ?? null, noClient: opts.noClient,
+      instance: opts.instance ?? null, noPacks: opts.noPacks,
+    },
+    { ...deps, config },
+  );
 }
 
 if (import.meta.main) process.exitCode = await main(process.argv.slice(2));

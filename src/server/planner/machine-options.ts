@@ -13,11 +13,11 @@ import { basicInputSlots, ignoredByBlocking } from '../../shared/gt/feeding.ts';
 import { multiblockOverclock, singleblockOverclock, voltageTier, type MachineOc } from '../../shared/gt/overclock.ts';
 import { V, tierName } from '../../shared/gt/tiers.ts';
 import { isFluidKey, type StuffKey } from '../../shared/keys.ts';
-import { type MachineId, compareMachineId } from '../../shared/ids.ts';
+import { GT_NS, MC_NS, nsOf, type MachineId, compareMachineId } from '../../shared/ids.ts';
 import type { Machine, Pack, Recipe } from '../../shared/types/pack.ts';
 import type { MachineWhere, PlanContext, PlanSettings } from '../../shared/types/plan.ts';
 import { PROGRAMMED_CIRCUIT_ID } from '../pack/recipes.ts';
-import { machineByMteId, machinesForMap } from '../pack/lookup.ts';
+import { machineByMteId, machinesForMap, needsNoBuild } from '../pack/lookup.ts';
 import type { PlanBasis } from './basis.ts';
 import { cleanroomMachine } from './bom.ts';
 import { buildKeys, gapText, hatchSet, itemPrices, machineBuildCost, machineGap, type ItemPrices, type PriceGap } from './build-cost.ts';
@@ -30,6 +30,8 @@ import { ownedPools, recipeCircuit } from './owned.ts';
 
 const TICKS_PER_SECOND = 20;
 const SECONDS_PER_HOUR = 3600;
+/** The ticks of a minute, for the runs a minute a step's assumed rate is worth. */
+const TICKS_PER_MINUTE = TICKS_PER_SECOND * 60;
 /** Step recipes one AE2 pool runs at most (controller Amendment OQ6): the processing patterns of one ME Interface. */
 export const AE2_POOL_MAX_PATTERNS = 9;
 /**
@@ -46,7 +48,8 @@ const AUTO_WORKBENCH_EU_PER_CRAFT = 2048;
 /** One machine a step recipe can run on (`machineOptions`), at one tier. */
 export interface MachineOption {
   id: MachineId; name: string; tier: number /* a multiblock's: its energy-hatch tier */; kind: 'basic' | 'multiblock';
-  oc: MachineOc; perMachine: number /* runs per second one machine does: 20 × oc.parallel / oc.durationTicks */;
+  oc: MachineOc; perMachine: number /* runs per second one machine does: 20 × oc.parallel / oc.durationTicks, a duration
+   of at least one tick (`planDurationTicks`, and GregTech's own floor in `calculateOverclock`) so never an Infinity */;
   build: number | null /* raw to build one (machineBuildCost, a multiblock with its hatch set at `tier`) */;
   owned: number /* owned machines of this id */;
   /** The build cost the build MIP counts: `build`, else a stand-in (lineBuildModel), so a pricing gap never builds for free. */
@@ -408,7 +411,10 @@ function offersFor(pack: Pack, r: Recipe, mapId: string, env: OfferEnv): Offer[]
   const usable = buildable.length > 0 ? buildable : multis.slice(0, 1);
   const offered = singles.length === 0 ? usable : usable.filter((m) => (env.owned.get(m.id) ?? 0) > 0);
   const lowest = Math.min(voltageTier(r.euPerTick), env.groupTier);
-  return [...singles, ...offered.flatMap((m) => tiersFrom(lowest, env.groupTier).map((tier): Offer => ({ m, tier, kind: 'multiblock' })))];
+  // A mod machine has no energy hatches to offer a tier of: one option at its own tier, at its fixed rate (`fixedRate`).
+  return [...singles, ...offered.flatMap((m): Offer[] => isModMachineId(m.id)
+    ? [{ m, tier: tierOf(m), kind: 'multiblock' }]
+    : tiersFrom(lowest, env.groupTier).map((tier): Offer => ({ m, tier, kind: 'multiblock' })))];
 }
 
 /**
@@ -426,9 +432,53 @@ function autoWorkbenchOc(tier: number): MachineOc {
   };
 }
 
+/** True for a machine of another mod (multi-mod phase 2, M4): its namespace is neither `gt` nor `mc`, so it has no GregTech overclock. */
+export function isModMachineId(id: MachineId): boolean {
+  const ns = nsOf(id);
+  return ns !== GT_NS && ns !== MC_NS;
+}
+
+/**
+ * The ticks one run of `r` takes on a machine that does not overclock: the recipe's own, and for a recipe whose duration
+ * nobody knows (`Recipe.flags.rateUnknown`, which makes `durationTicks` 0 and unknown, the NEI dump's contract) one tick —
+ * the fastest a machine can go, so a rate-unknown step is plannable, caps no line and has its rate reported on its step
+ * (`rateUnknownWarning`). One tick is also the floor of GT's own overclock (`calculateOverclock`), so a recipe with no
+ * duration reads the same on GregTech and on a mod machine.
+ */
+export function planDurationTicks(r: Recipe): number {
+  return r.durationTicks > 0 ? r.durationTicks : 1;
+}
+
+/**
+ * The rate of a machine of another mod (multi-mod phase 2, M4): exactly the recipe's own EU/t and duration, at the
+ * machine's tier. GregTech's doubling overclock is GregTech's own (gt-mechanics §2); a mod machine runs its recipe as
+ * the recipe says, so a tier above the recipe's voltage buys nothing and the recipe's EU/t is what it draws. The tier gate
+ * stays GT's: a machine whose tier is below `voltageTier(r.euPerTick)` cannot run the recipe (`offersFor`, `pickMachine`).
+ */
+export function fixedRate(r: Recipe, m: Machine): MachineOc {
+  const tier = m.tier ?? 0;
+  return {
+    euPerTick: r.euPerTick, durationTicks: planDurationTicks(r), overclocks: 0, heatOverclocks: 0,
+    machineVoltage: V[tier] as number, machineAmps: 1, parallel: 1,
+  };
+}
+
+/**
+ * A step's warning on a recipe whose duration nobody knows (`Recipe.flags.rateUnknown`, the NEI dump's contract; M4): its
+ * rate is the one the plan assumed (`planDurationTicks`, one tick a run), so the group can read what the plan was weighed
+ * at and fill the real duration in a mod profile. N3's profiles clear it by setting the duration.
+ */
+export function rateUnknownWarning(r: Recipe): string {
+  // one run at a time: a machine that does not overclock has no GregTech parallel
+  return `rate unknown: ${Math.round(TICKS_PER_MINUTE / planDurationTicks(r))} runs per minute; `
+    + 'set the duration in a mod profile (docs/mod-profiles.md)';
+}
+
 function ocOf(pack: Pack, r: Recipe, mapId: string, offer: Offer, coilHeat: number): MachineOc {
   if (r.meta.farm !== undefined) return farmOc(r, r.meta.farm);
   if (mapId === 'crafting') return autoWorkbenchOc(offer.tier);
+  // a machine of another mod runs its recipe at the recipe's own rate, never GregTech's overclock
+  if (isModMachineId(offer.m.id)) return fixedRate(r, offer.m);
   if (offer.kind === 'basic') return singleblockOverclock(r, { tier: offer.tier, amps: offer.m.amps ?? pack.maps.get(mapId)?.amps ?? 1 });
   return multiblockOverclock(
     { euPerTick: r.euPerTick, durationTicks: r.durationTicks, heat: r.meta.coilHeat ?? r.specialValue },
@@ -449,6 +499,8 @@ function hatchesText(set: ReadonlyMap<StuffKey, number>): string {
 /**
  * Rule 4 of `machineOptions`: what an offer costs to build, how many the group owns, and whether it can be built here.
  * Its build is read from the export pack (`exportPack`; add-on 17's ruling S5: a line's farm pack never prices a machine).
+ * A machine with nothing to build (a pseudo one, a loader placeholder, `needsNoBuild`) has no build and weighs nothing in
+ * the solve — no stand-in, which prices a pricing gap.
  */
 function optionOf(pack: Pack, r: Recipe, mapId: string, offer: Offer, env: MachineOptionEnv): MachineOption {
   const { m, tier, kind } = offer;
@@ -458,7 +510,9 @@ function optionOf(pack: Pack, r: Recipe, mapId: string, offer: Offer, env: Machi
   const build = machineBuildCost(base, env.prices, m, use);
   const option: MachineOption = {
     id: m.id, name: m.name, tier, kind, oc, perMachine: (TICKS_PER_SECOND * oc.parallel) / oc.durationTicks, build,
-    owned: env.owned.get(m.id) ?? 0, solveBuild: build ?? env.standIn?.(kind, tier) ?? 0, canAdd: true,
+    owned: env.owned.get(m.id) ?? 0,
+    solveBuild: needsNoBuild(m) ? 0 : build ?? env.standIn?.(kind, tier) ?? 0,
+    canAdd: true,
   };
   if (kind === 'multiblock') option.hatches = hatchesText(hatchSet(base, m, r, tier));
   if (kind === 'basic' && !kindsFitSlots(r, m)) option.ownPool = r.id;
@@ -582,14 +636,18 @@ function optionsOf(
  *    LV, 16 at MV, 4 at HV, 1 from EV on), each a `basic` option through rules 4–8 — none in a pack without them (a
  *    pseudo step that pays only the step charge).
  * 2. Singleblocks: the map's `basic` machines with `tier ≤ groupTier` and `V[tier] × mapAmps ≥ r.euPerTick` (the rule of
- *    `acceptRecipe` and `pickMachine`), each overclocked by `singleblockOverclock(r, { tier, amps: m.amps ?? mapAmps })`.
+ *    `acceptRecipe` and `pickMachine`), each overclocked by `singleblockOverclock(r, { tier, amps: m.amps ?? mapAmps })`
+ *    — a machine of another mod (its namespace is neither `gt` nor `mc`) by `fixedRate(r, m)` instead: its recipe's own
+ *    duration and EU/t at its own tier, so no GregTech overclock (multi-mod phase 2, M4). The tier gate is the same.
  * 3. Multiblocks of the map (those of `env.multiblocks` when given, else every one; none of them in it → the lowest
  *    mteId, as `pickMachine` does) only when rule 2 found none or the group owns that multiblock: one option per
- *    energy-hatch tier from `min(voltageTier(r.euPerTick), groupTier)` to `groupTier` (`multiblockOverclock`).
+ *    energy-hatch tier from `min(voltageTier(r.euPerTick), groupTier)` to `groupTier` (`multiblockOverclock`); a mod
+ *    multiblock one option at its own tier, at `fixedRate` (it has no hatches to tier).
  * 4. `build` = `machineBuildCost(pack, prices, m, { recipe: r, tier })` (a multiblock's hatch set at the option's hatch
  *    tier), `solveBuild = build ?? standIn(kind, tier)`, `owned`, a multiblock's `hatches`, and `unbuildable` when its
  *    gap (`machineGap`) is `no-recipe` or `unavailable` (controller ruling OQ5 a). With `eligibleOnly`, stop here (every
- *    option `canAdd` but those with `unbuildable`).
+ *    option `canAdd` but those with `unbuildable`). A machine with nothing to build (`needsNoBuild`: a pseudo one, a
+ *    loader placeholder) has `build` null and `solveBuild` 0.
  * 5. An option with `unbuildable` never has `canAdd` and is dropped when the group owns none of it.
  * 5b. With `env.onlyRequiredMultiblocks` (the user's ruling 224 (B)) and some eligible single-block option that can be
  *    built here, every multiblock option loses `canAdd` and is dropped when none is owned.

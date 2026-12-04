@@ -1,5 +1,9 @@
 // Applied by GTNHGradle after the main build script. Plan 3: the exporter's pure-Java helpers have JUnit 5 tests.
-tasks.named('test') { useJUnitPlatform() }
+tasks.named('test') {
+    useJUnitPlatform()
+    // GameBootstrap reaches FML's Loader and the game's static registries through sun.misc.Unsafe
+    jvmArgs '--add-opens', 'jdk.unsupported/sun.misc=ALL-UNNAMED'
+}
 
 // The GT5-Unofficial version this jar compiles against (same `gtVersion` property as dependencies.gradle) goes into a
 // jar resource that BuildInfo reads, so manifest.json can report it as builtAgainstGt.

@@ -5,7 +5,7 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
-import { ConfigError, configPath, loadConfig, type AppConfig } from './config.ts';
+import { ConfigError, configPath, loadConfig, modProfilesDir, type AppConfig } from './config.ts';
 import { backupDaily, PURGE_AFTER_MS } from './db/db.ts';
 import { startServer } from './http/server.ts';
 import { codeVersion } from './planner/disk-cache.ts';
@@ -50,7 +50,7 @@ async function main(): Promise<void> {
 
   const app = createApp(config);
   // Planning runs on a thread of its own, so this one keeps answering the group meanwhile (RUK-563).
-  app.services.planningThread = startPlanningThread();
+  app.services.planningThread = startPlanningThread(modProfilesDir(config));
   // What the planner works out, kept on disk under the code's version, so a restarted server answers it at once (RUK-563).
   app.services.planStore = openPlanStore(config.dataDir, codeVersion(fileURLToPath(new URL('../..', import.meta.url))));
   let server;
