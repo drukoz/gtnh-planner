@@ -1,2 +1,17 @@
 // Applied by GTNHGradle after the main build script. Plan 3: the exporter's pure-Java helpers have JUnit 5 tests.
 tasks.named('test') { useJUnitPlatform() }
+
+// The GT5-Unofficial version this jar compiles against (same `gtVersion` property as dependencies.gradle) goes into a
+// jar resource that BuildInfo reads, so manifest.json can report it as builtAgainstGt.
+def gtnhplannerGtVersion = providers.gradleProperty('gtVersion').getOrElse('5.09.54.183')
+def gtnhplannerBuildInfoDir = layout.buildDirectory.dir('generated/gtnhplanner/resources').get().asFile
+def gtnhplannerBuildInfoFile = new File(gtnhplannerBuildInfoDir, 'gtnhplannerexport/build-info.properties')
+def writeGtnhPlannerBuildInfo = tasks.register('writeGtnhPlannerBuildInfo') {
+    inputs.property('gtVersion', gtnhplannerGtVersion)
+    outputs.file(gtnhplannerBuildInfoFile)
+    doLast {
+        gtnhplannerBuildInfoFile.parentFile.mkdirs()
+        gtnhplannerBuildInfoFile.text = "gtVersion=${gtnhplannerGtVersion}\n"
+    }
+}
+sourceSets.main.output.dir(gtnhplannerBuildInfoDir, builtBy: writeGtnhPlannerBuildInfo)

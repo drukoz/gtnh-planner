@@ -77,6 +77,12 @@ public final class WorldgenSection implements ExportSection {
         return "worldgen";
     }
 
+    /** The export goes on without the worldgen tables, whose GT and addon classes one version may lack. */
+    @Override
+    public boolean optional() {
+        return true;
+    }
+
     @Override
     public void export(ExportContext ctx) throws IOException {
         Map<Integer, WorldProvider> providers = staticProviders(ctx);
