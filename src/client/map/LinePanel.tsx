@@ -10,6 +10,7 @@ import type { Layout } from '../../shared/types/layout.ts';
 import type { Plan } from '../../shared/types/plan.ts';
 import { Figs } from '../components/Figs.tsx';
 import { Skeleton } from '../components/Skeleton.tsx';
+import { machineKeyOf } from '../state/machine-key.ts';
 import { PIN_COLORS } from './layout-overlay.ts';
 
 export interface LineSummary { newMachines: number; reused: number; footprint: string; peak: string; fits: string; fitsClass: 'yes' | 'tight' | 'no' | 'unknown' }
@@ -32,7 +33,8 @@ const NO_STEPS_TEXT = 'Nothing to lay out yet — the plan makes nothing';
 /**
  * The owned machines the plan's machine steps reuse, each once (plan 12): the distinct (type, unit) pairs of the steps'
  * `reused.units` and of their `reused.others`, so one machine serving three steps is one, plus the `owned` count of each
- * step that does not say which units it runs on (a plan from before plan 12).
+ * step that does not say which units it runs on (a plan from before plan 12). A type is a machine's `machineKeyOf` (M3b):
+ * the units of two machines of another mod, which share the placeholder `mteId`, are two machines' units.
  */
 function reusedMachines(plan: Plan | null): number {
   const units = new Set<string>();
@@ -40,10 +42,10 @@ function reusedMachines(plan: Plan | null): number {
   for (const s of plan?.steps ?? []) {
     if (s.handCraft) continue;
     if (s.reused?.units === undefined) unnamed += s.owned;
-    else for (const u of s.reused.units) units.add(`${s.machine.mteId}:${u}`);
+    else for (const u of s.reused.units) units.add(`${machineKeyOf(s.machine)}:${u}`);
     for (const o of s.reused?.others ?? []) {
       if (o.units === undefined) unnamed += o.count;
-      else for (const u of o.units) units.add(`${o.mteId}:${u}`);
+      else for (const u of o.units) units.add(`${machineKeyOf(o)}:${u}`);
     }
   }
   return units.size + unnamed;
