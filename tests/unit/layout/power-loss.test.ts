@@ -9,10 +9,12 @@ import { lossLine, measureLoss, overlaps, SUPPLY_TIER, tierContacts } from '../.
 
 // measured 2026-10-30 on this branch (RUK-124, commit 10883cace), rounded up to two decimals; may only ever be lowered.
 // Lowered 2026-11-02 (RUK-507) on the five lines whose power head now stands in the middle (RUK-121).
+// Lowered 2026-12-03 (T-16 W3) on the three AE2 lines: their single blocks now stand one column apart (was two), so the
+// AE2 cable runs shorten to routed's length (10: 23 → 14 columns, 20: 43 → 24, 40: 83 → 45).
 const BUDGET: Readonly<Record<string, number>> = {
-  '10 direct': 0.84, '10 routed': 0.97, '10 ae2': 1.63, '10 enderio': 0.84,
-  '20 direct': 0.97, '20 routed': 1.76, '20 ae2': 3.18, '20 enderio': 0.97,
-  '40 direct': 1.23, '40 routed': 3.68, '40 ae2': 20.82, '40 enderio': 1.23,
+  '10 direct': 0.84, '10 routed': 0.97, '10 ae2': 0.97, '10 enderio': 0.84,
+  '20 direct': 0.97, '20 routed': 1.76, '20 ae2': 1.76, '20 enderio': 0.97,
+  '40 direct': 1.23, '40 routed': 3.68, '40 ae2': 3.68, '40 enderio': 1.23,
 };
 
 const GT_VOLTS = (tier: number): number => 8 * 4 ** tier;   // ULV 8, LV 32, MV 128
