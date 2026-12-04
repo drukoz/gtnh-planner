@@ -17,7 +17,7 @@ function sendError(req: IncomingMessage, res: ServerResponse, status: number, er
   sendJson(res, status, { error, message });
 }
 
-async function handle(routes: Route[], req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handle(routes: Route[], ctx0: Partial<RequestContext>, req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = req.url ?? '/';
   const i = url.indexOf('?');
   const pathname = i < 0 ? url : url.slice(0, i);
@@ -27,7 +27,9 @@ async function handle(routes: Route[], req: IncomingMessage, res: ServerResponse
       sendError(req, res, 404, 'not-found', `No API route ${req.method} ${pathname}`);
       return;
     }
-    const ctx: RequestContext = { me: displayName(req), authed: true };
+    // Every request counts as logged in from this computer, unless the test says otherwise (`ctx0`) — a route that asks
+    // "is this this computer?" needs to be met by a stranger in tests.
+    const ctx: RequestContext = { me: displayName(req), authed: true, ip: '127.0.0.1', ...ctx0 };
     await match.route.handler(req, res, match.params, ctx);
   } catch (err) {
     if (err instanceof HttpError) {
@@ -39,9 +41,12 @@ async function handle(routes: Route[], req: IncomingMessage, res: ServerResponse
   }
 }
 
-/** Serves `routes` on a free 127.0.0.1 port, with no request timeout. */
-export async function serveRoutes(routes: Route[]): Promise<{ url: string; close(): Promise<void> }> {
-  const server = createServer({ requestTimeout: 0 }, (req, res) => { void handle(routes, req, res); });
+/**
+ * Serves `routes` on a free 127.0.0.1 port, with no request timeout. `ctx` fills in what the request itself cannot give:
+ * a request from another network, say, for a route that answers only to this computer.
+ */
+export async function serveRoutes(routes: Route[], ctx: Partial<RequestContext> = {}): Promise<{ url: string; close(): Promise<void> }> {
+  const server = createServer({ requestTimeout: 0 }, (req, res) => { void handle(routes, ctx, req, res); });
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
