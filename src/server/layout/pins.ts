@@ -4,7 +4,7 @@
 // the line reuses, found in the scanned base. Every order and tie-break is fixed, so the same inputs give the same pins.
 
 import { tierName } from '../../shared/gt/tiers.ts';
-import { machineIdOfLegacy, type MachineId } from '../../shared/ids.ts';
+import { machineIdOf, machineIdOfLegacy, type MachineId } from '../../shared/ids.ts';
 import { fmtInt, NETWORK_NAMES } from '../../shared/layout/format.ts';
 import { manhattan, posKey, type Vec3 } from '../../shared/layout/geometry.ts';
 import type { StuffKey } from '../../shared/keys.ts';
@@ -81,6 +81,7 @@ export function findReuse(pack: Pack, plan: Plan, scan: WorldScan, base: Base | 
     let pool = pools.get(id);
     if (pool === undefined) {
       pool = scan.machines
+        // a scanned machine is named by its GT tile id, so a machine outside gt and mc is never in the scan
         .filter((m) => machineIdOfLegacy(m.mteId) === id && m.baseId === base.id && m.dim === base.dim)
         .map((m): Vec3 => [...m.pos])
         .sort(nearest);
@@ -91,8 +92,8 @@ export function findReuse(pack: Pack, plan: Plan, scan: WorldScan, base: Base | 
   const steps = [...plan.steps].sort((a, b) => compareText(a.id, b.id));
   /** What a step with the planner's units runs on: its own type's units, then each other option's. */
   const usesOf = (s: PlanStep): Array<{ id: MachineId; units: readonly number[] }> => [
-    { id: machineIdOfLegacy(s.machine.mteId), units: s.reused?.units ?? [] },
-    ...(s.reused?.others ?? []).map((o) => ({ id: machineIdOfLegacy(o.mteId), units: o.units ?? [] })),
+    { id: machineIdOf(s.machine), units: s.reused?.units ?? [] },
+    ...(s.reused?.others ?? []).map((o) => ({ id: machineIdOf(o), units: o.units ?? [] })),
   ];
   const firstUse = new Map<MachineId, number[]>();
   for (const s of steps) {
@@ -135,7 +136,7 @@ export function findReuse(pack: Pack, plan: Plan, scan: WorldScan, base: Base | 
   for (const s of steps) {
     if (s.reused?.units !== undefined) {
       const product = stepProductName(pack, s);
-      const ownId = machineIdOfLegacy(s.machine.mteId);
+      const ownId = machineIdOf(s.machine);
       const own = machinesOf(ownId, s.reused.units);
       if (own.at.length > 0) {
         const find = unitFind({ stepId: s.id, name: nameOf(ownId, s.machine.name), count: s.owned, positions: own.at, product }, own.elsewhere);
@@ -143,7 +144,7 @@ export function findReuse(pack: Pack, plan: Plan, scan: WorldScan, base: Base | 
       }
       for (const o of s.reused.others ?? []) {
         const units = o.units ?? [];
-        const otherId = machineIdOfLegacy(o.mteId);
+        const otherId = machineIdOf(o);
         const other = machinesOf(otherId, units);
         if (other.at.length > 0) {
           const find = unitFind({ stepId: s.id, name: nameOf(otherId, o.name), count: units.length, positions: other.at, product, otherMteId: o.mteId },
@@ -154,7 +155,7 @@ export function findReuse(pack: Pack, plan: Plan, scan: WorldScan, base: Base | 
       continue;
     }
     if (s.owned <= 0) continue;
-    const ownId = machineIdOfLegacy(s.machine.mteId);
+    const ownId = machineIdOf(s.machine);
     const positions = freeOf(ownId).splice(0, s.owned);
     if (positions.length === 0) continue;
     out.push(withBench({ stepId: s.id, name: nameOf(ownId, s.machine.name), count: s.owned, positions }, s, ownId));

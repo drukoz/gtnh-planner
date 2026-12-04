@@ -4,7 +4,6 @@
 
 import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { legacyMteId } from '../../shared/ids.ts';
 import { recipeTier, tierName } from '../../shared/gt/tiers.ts';
 import type { Ingredient, Machine, Pack, Product, Recipe, RecipeSource, SearchHit } from '../../shared/types/pack.ts';
 import { activeExportDir, ConfigError, loadConfig, NoActiveExportError } from '../config.ts';
@@ -86,8 +85,8 @@ function productText(pack: Pack, output: Product): string {
 
 /** The names of the machines that run any of the recipe's maps, lowest tier first. */
 function machineText(pack: Pack, recipe: Recipe): string {
-  const ids = new Set<number>(recipe.maps.flatMap((map) => machineIdsForMap(pack, map).map(legacyMteId)));
-  const names = [...ids].map((id) => machineByMteId(pack, id)?.name ?? `machine ${id}`);
+  const ids = new Set(recipe.maps.flatMap((map) => machineIdsForMap(pack, map)));
+  const names = [...ids].map((id) => machineOf(pack, id)?.name ?? `machine ${id}`);
   if (names.length === 0) return '(no machine)';
   const more = names.length > SHOWN_MACHINES ? ` +${names.length - SHOWN_MACHINES} more` : '';
   return `${names.slice(0, SHOWN_MACHINES).join(', ')}${more}`;

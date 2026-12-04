@@ -7,7 +7,7 @@ import { withArticle } from '../../shared/format.ts';
 import { tierName } from '../../shared/gt/tiers.ts';
 import { isFluidKey, parseItemKey, type StuffKey } from '../../shared/keys.ts';
 import { joinNames } from '../../shared/layout/format.ts';
-import { isPseudoMachineId, machineIdOfLegacy, type MachineId } from '../../shared/ids.ts';
+import { isPseudoMachineId, machineIdOf, type MachineId } from '../../shared/ids.ts';
 import { machineGroups } from '../../shared/plan/pools.ts';
 import type { Pack } from '../../shared/types/pack.ts';
 import type { BomLine, BuildStep, LogisticsMode, PlanSettings, PlanStep, PowerSummary } from '../../shared/types/plan.ts';
@@ -67,7 +67,7 @@ function machinesToPlace(steps: readonly PlanStep[], makeN: boolean): Array<{ na
   const counting = new Set(machineGroups(steps).map((group) => group[0]));
   const seen = new Set<MachineId>();
   for (const step of steps) {
-    const id = machineIdOfLegacy(step.machine.mteId);
+    const id = machineIdOf(step.machine);
     const { name } = step.machine;
     if (step.handCraft || isPseudoMachineId(id)) continue;
     const first = !seen.has(id);
@@ -78,7 +78,7 @@ function machinesToPlace(steps: readonly PlanStep[], makeN: boolean): Array<{ na
     if (units !== undefined) for (const u of units) type.units.add(u);
     else if (!makeN || first) type.owned += step.owned;
     for (const o of step.reused?.others ?? []) {
-      const other = typeOf(machineIdOfLegacy(o.mteId), o.name);
+      const other = typeOf(machineIdOf(o), o.name);
       if (o.units !== undefined) for (const u of o.units) other.units.add(u);
       else other.owned += o.count;
     }

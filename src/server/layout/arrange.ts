@@ -18,7 +18,7 @@
 // one block back from the spine with nothing of the line touching it.
 // Every order and tie-break is fixed, so the same plan gives the same placement.
 
-import { isPseudoMachineId, machineIdOfLegacy } from '../../shared/ids.ts';
+import { isPseudoMachineId, machineIdOf } from '../../shared/ids.ts';
 import { isFluidKey, itemKey, type ItemKey, type StuffKey } from '../../shared/keys.ts';
 import { joinNames } from '../../shared/layout/format.ts';
 import { DIRS, OPPOSITE, posKey, step, type Vec3 } from '../../shared/layout/geometry.ts';
@@ -847,7 +847,7 @@ export function unitsFromPlan(pack: Pack, plan: Plan, opts: UnitOptions = {}): {
   for (const { steps: group } of groups) {
     const s = group[0]!;
     const count = s.count - s.owned;
-    const machineId = machineIdOfLegacy(s.machine.mteId);
+    const machineId = machineIdOf(s.machine);
     if (s.farm !== undefined || s.handCraft || isPseudoMachineId(machineId) || count <= 0) continue;
     const m = machineOf(pack, machineId);
     if (m === undefined) {

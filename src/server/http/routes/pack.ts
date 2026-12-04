@@ -69,7 +69,8 @@ function byString(a: string, b: string): number {
 /**
  * The machines the "Machines we have" list can name (`PackInfo.machines`, ruling P21): the singleblocks and multiblocks
  * that run a recipe map, the only kinds `pickMachine` puts on a step (no generator, pipe or pseudo machine), by name,
- * tier (none first) and mteId.
+ * tier (none first) and mteId. That list, and the scan, name a machine by its GT tile id (`m.mteId >= 0`), so a machine
+ * outside `gt` is not in it and can never be owned.
  */
 function ownableMachines(pack: Pack): NonNullable<PackInfo['machines']> {
   return allMachineIds(pack)
