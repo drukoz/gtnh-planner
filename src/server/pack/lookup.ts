@@ -2,11 +2,30 @@
 // implemented over the pack's `MachineId`-keyed maps.
 
 import type { Machine, Pack } from '../../shared/types/pack.ts';
-import { compareMachineId, type MachineId } from '../../shared/ids.ts';
+import { compareMachineId, isPseudoMachineId, type MachineId } from '../../shared/ids.ts';
 
 /** The machine of an id, or undefined when the pack has none. */
 export function machineOf(pack: Pack, id: MachineId): Machine | undefined {
   return pack.machines.get(id);
+}
+
+/**
+ * A machine with nothing to build and nothing to place (multi-mod phase 2, M4): one of the pseudo machines (namespace
+ * `mc`: by hand, the crafting table, the vanilla furnace), or a loader placeholder (`Machine.placeholder`, an NEI handler
+ * that names no machine). Such a machine has no build cost and no layout unit, like a step run by hand.
+ */
+export function needsNoBuild(m: Machine): boolean {
+  return isPseudoMachineId(m.id) || m.placeholder === true;
+}
+
+/**
+ * `needsNoBuild` of the machine of `id`: the pseudo ids by the id itself (`mc:hand` is no machine of the pack), and any
+ * other id as the pack's machine of it. An id the pack does not have needs its build: a plan naming a machine the export
+ * lost is reported, not placed.
+ */
+export function needsNoBuildId(pack: Pack, id: MachineId): boolean {
+  const m = machineOf(pack, id);
+  return m === undefined ? isPseudoMachineId(id) : needsNoBuild(m);
 }
 
 /** The machine of a GT MTE id or a legacy pseudo id, for a world scan, a structure block or saved settings. */

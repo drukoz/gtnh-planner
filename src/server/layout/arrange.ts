@@ -18,7 +18,7 @@
 // one block back from the spine with nothing of the line touching it.
 // Every order and tie-break is fixed, so the same plan gives the same placement.
 
-import { isPseudoMachineId, machineIdOf } from '../../shared/ids.ts';
+import { machineIdOf } from '../../shared/ids.ts';
 import { isFluidKey, itemKey, type ItemKey, type StuffKey } from '../../shared/keys.ts';
 import { joinNames } from '../../shared/layout/format.ts';
 import { DIRS, OPPOSITE, posKey, step, type Vec3 } from '../../shared/layout/geometry.ts';
@@ -28,7 +28,7 @@ import type { BlockRef, Machine, Pack, Product, Recipe } from '../../shared/type
 import { machineGroups } from '../../shared/plan/pools.ts';
 import type { BomLine, Plan, PlanStep, PlanWarning } from '../../shared/types/plan.ts';
 import { UNKNOWN_BLOCK } from '../../shared/types/world.ts';
-import { machineByMteId, machineOf } from '../pack/lookup.ts';
+import { machineByMteId, machineOf, needsNoBuildId } from '../pack/lookup.ts';
 import { stepProductName } from '../planner/bom.ts';
 import { minimalHatch } from '../planner/build-cost.ts';
 import { isAutoWorkbench } from '../planner/machine-options.ts';
@@ -822,9 +822,9 @@ function unionIo(ios: readonly StepIo[]): StepIo {
 }
 
 /**
- * One unit per machine still to build (`count − owned`) of every step that is not hand-crafted, runs on a real machine
- * and is no farm step (add-on 17: a farm gets areas kept for it instead, farms.ts, and is passed over before its machine
- * is looked up), sorted by (depth, step id, index) — a sharing pool's machines once (plan 12, architecture §11 entry 39:
+ * One unit per machine still to build (`count − owned`) of every step that is not hand-crafted, runs on a machine
+ * with something to build (`needsNoBuildId`: no pseudo machine, no loader placeholder) and is no farm step (add-on 17:
+ * a farm gets areas kept for it instead, farms.ts, and is passed over before its machine is looked up), sorted by (depth, step id, index) — a sharing pool's machines once (plan 12, architecture §11 entry 39:
  * `PlanStep.pool`, through `machineGroups`, ruling P18): its first step (`pool.steps[0]`) gives the pool's `count − owned`
  * units, with `stepIds` every step of the pool, and its other steps none. Such a unit moves what its steps move (`io`:
  * the item sides any of them has, and their fluids, the same for every step of a pool, whose sharing key holds them),
@@ -848,7 +848,7 @@ export function unitsFromPlan(pack: Pack, plan: Plan, opts: UnitOptions = {}): {
     const s = group[0]!;
     const count = s.count - s.owned;
     const machineId = machineIdOf(s.machine);
-    if (s.farm !== undefined || s.handCraft || isPseudoMachineId(machineId) || count <= 0) continue;
+    if (s.farm !== undefined || s.handCraft || needsNoBuildId(pack, machineId) || count <= 0) continue;
     const m = machineOf(pack, machineId);
     if (m === undefined) {
       warnings.push({ code: 'unknown_machine', stepId: s.id, text: `${s.machine.name} (#${s.machine.mteId}) is not in this recipe export` });

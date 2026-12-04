@@ -9,7 +9,7 @@ import { formatNumber, formatRate } from '../../shared/format.ts';
 import { V, tierName } from '../../shared/gt/tiers.ts';
 import { isFluidKey, type StuffKey } from '../../shared/keys.ts';
 import { isPseudoMachineId, machineIdOf, type MachineId } from '../../shared/ids.ts';
-import { machineIdsForMap, machineOf } from '../pack/lookup.ts';
+import { machineIdsForMap, machineOf, needsNoBuildId } from '../pack/lookup.ts';
 import { indexPlan, issueText, noteWarningCode, type PlanIssue } from '../../shared/plan/balance.ts';
 import { machineGroups } from '../../shared/plan/pools.ts';
 import type { DimensionInfo, Ingredient, Pack, Product, Recipe } from '../../shared/types/pack.ts';
@@ -1651,7 +1651,8 @@ interface NewMachines { id: MachineId; name: string; count: number; each: number
 /**
  * The new machines a plan adds, in step order: rate, `count − owned` of each step that holds machines (a sharing pool
  * once, by its first step: `machineGroups`); Make N, its added machine types (`MakeNResult.addedMachines`), each priced
- * with the first step of its type. Pseudo machines are never new.
+ * with the first step of its type. A machine with nothing to build (`needsNoBuildId`: a pseudo one, a loader
+ * placeholder) is never new.
  */
 function newMachinesOf(pack: Pack, model: BuildModel, steps: readonly PlanStep[], made: MakeNResult | undefined): NewMachines[] {
   if (made !== undefined) {
@@ -1664,7 +1665,7 @@ function newMachinesOf(pack: Pack, model: BuildModel, steps: readonly PlanStep[]
     const first = group[0] as PlanStep;
     const count = first.count - first.owned;
     const id = machineIdOf(first.machine);
-    if (count <= 0 || first.handCraft || isPseudoMachineId(id)) return [];
+    if (count <= 0 || first.handCraft || needsNoBuildId(pack, id)) return [];
     return [{ id, name: first.machine.name, count, each: unitBuild(pack, model, first) }];
   });
 }
@@ -1784,12 +1785,15 @@ const RAW_UNIT_TIE = 1e-6;
  * (as its main output or not) is full. Else `raw-cap` where the build stage's decision uses all the raw material the raw
  * cap allows (`Solution.atRawCap`) and the ways differ in raw material a unit (a purchase at what it costs a unit,
  * `rawInputs`), so the cap, not a tie, sets their shares. Every other finding stays an integrity issue.
+ * `pack` (multi-mod phase 2, M4) tells which of the plan's machines have nothing to build (a loader placeholder reads
+ * like a pseudo machine, with room for any share); without it, only the pseudo machines by their id do.
  */
-export function deliberateSplits(steps: readonly PlanStep[], flows: readonly PlanFlow[], rawInputs: readonly RawInput[], atRawCap: boolean): DeliberateSplit[] {
+export function deliberateSplits(steps: readonly PlanStep[], flows: readonly PlanFlow[], rawInputs: readonly RawInput[], atRawCap: boolean, pack?: Pack): DeliberateSplit[] {
   const index = indexPlan({ steps, flows, warnings: [], rawInputs });
   const byId = new Map(steps.map((s) => [s.id, s]));
   const stepOf = (id: string): PlanStep => byId.get(id) as PlanStep;
-  const onNoMachine = (s: PlanStep): boolean => s.handCraft || isPseudoMachineId(machineIdOf(s.machine));
+  const onNoMachine = (s: PlanStep): boolean => s.handCraft
+    || (pack === undefined ? isPseudoMachineId(machineIdOf(s.machine)) : needsNoBuildId(pack, machineIdOf(s.machine)));
   const fullness = (s: PlanStep): number => {
     const pool = s.pool;
     return pool === undefined ? s.utilization : steps.filter((t) => t.pool?.id === pool.id).reduce((sum, t) => sum + t.utilization, 0);
@@ -2085,7 +2089,7 @@ export async function planLine(
   const rawInputs = [...raw.rawInputs, ...suppliedInputs(sol, reads.supplies)].sort((a, b) => byString(a.key, b.key));
   // What a rate line with build cost counted makes two ways, or buys beside its makers, on purpose (plan 12's final
   // review): the plan index gives those as notes, not as integrity issues.
-  const deliberate = !batch && sol.buildStats !== undefined ? deliberateSplits(steps, flows, rawInputs, sol.atRawCap === true) : [];
+  const deliberate = !batch && sol.buildStats !== undefined ? deliberateSplits(steps, flows, rawInputs, sol.atRawCap === true, pack) : [];
   // Make N steps of one machine type share that type's machines (makeN), so they draw at most once per type.
   const power = powerSummary(steps, { sharedByType: batch });
   // The parts the machines hold are ones the line may use (ruling R7): never an option it still avoids.

@@ -5,19 +5,19 @@
 
 import { multiblockOverclock, singleblockOverclock, voltageTier, type MachineOc } from '../../shared/gt/overclock.ts';
 import { V, tierName } from '../../shared/gt/tiers.ts';
-import { compareMachineId, isPseudoMachineId, machineIdOfLegacy, MC_MACHINES, mteIdOr, type MachineId } from '../../shared/ids.ts';
+import { compareMachineId, machineIdOfLegacy, MC_MACHINES, mteIdOr, type MachineId } from '../../shared/ids.ts';
 import type { StuffKey } from '../../shared/keys.ts';
 import { defaultFarmSettings, type FarmSettings } from '../../shared/types/farm.ts';
 import type { Ingredient, Machine, Pack, Product, Recipe } from '../../shared/types/pack.ts';
 import {
   FREE_KEYS, type MachineWhere, type PlanContext, type PlanFlow, type PlanSettings, type PlanStep, type StepTier,
 } from '../../shared/types/plan.ts';
-import { machineByMteId, machineIdsForMap, machineOf } from '../pack/lookup.ts';
+import { machineByMteId, machineIdsForMap, machineOf, needsNoBuildId } from '../pack/lookup.ts';
 import { suppliedKey } from '../pack/supply.ts';
 import type { StepMachines } from './build-mip.ts';
 import { keptOptions, virtualKey, type CandidateGraph, type LpRecipe } from './candidates.ts';
 import { farmMachineKind, farmOc, farmStepOf } from './farms/recipes.ts';
-import { feedsEither, poolKey, sharesMachines, sharingKey, type BuildModel, type MachineOption, type OwnedPools } from './machine-options.ts';
+import { feedsEither, fixedRate, isModMachineId, poolKey, rateUnknownWarning, sharesMachines, sharingKey, type BuildModel, type MachineOption, type OwnedPools } from './machine-options.ts';
 import { ownedPools, recipeCircuit } from './owned.ts';
 import { sig9, wholeMachines, wholeSlack } from './round.ts';
 import type { Solution } from './solve.ts';
@@ -68,6 +68,12 @@ function fixedOc(euPerTick: number, durationTicks: number): MachineOc {
   return { euPerTick, durationTicks, overclocks: 0, heatOverclocks: 0, machineVoltage: 0, machineAmps: 0, parallel: 1 };
 }
 
+/**
+ * The pick's rate, from its overclock. Every machine's overclock has a duration of at least one tick: GregTech's
+ * overclock floors it (`calculateOverclock`), the furnace takes `Math.max(…, 1)`, a crafting craft is `CRAFT_TICKS`, a
+ * farm's recipe carries its cycle, and a mod machine's fixed rate floors a recipe with no known duration at one tick
+ * (`planDurationTicks`), so no rate a step is sized by is a NaN or an Infinity (multi-mod phase 2, M4).
+ */
 function picked(p: Omit<MachinePick, 'runsPerSecondPerMachine'>): MachinePick {
   return { ...p, runsPerSecondPerMachine: (TICKS_PER_SECOND * p.oc.parallel) / p.oc.durationTicks };
 }
@@ -92,7 +98,9 @@ function chooseSingleblock(accepting: Machine[], wantTier: number | undefined, o
  * The machine that runs `r` on `mapId` for a group at `groupTier`: a crafting table (by hand unless crafting is
  * automated), the vanilla furnace, else a singleblock of the map at or below the group's tier that has the voltage for
  * the recipe (the per-recipe `wantTier`, else the best owned one, else the highest tier), else the map's multiblock
- * with one energy hatch at `wantTier ?? groupTier`. A synthetic farm recipe (`Recipe.meta.farm`, add-on 17) runs on the
+ * with one energy hatch at `wantTier ?? groupTier`. A machine of another mod (its namespace is neither `gt` nor `mc`)
+ * runs the recipe at its own fixed rate (`fixedRate`, multi-mod phase 2 M4): the recipe's duration and EU/t, no GregTech
+ * overclock, and the same tier gate as a GT one. A synthetic farm recipe (`Recipe.meta.farm`, add-on 17) runs on the
  * first of its farm's machines the group owns, else its first, at the farm's own tier and never overclocked (`farmOc`),
  * whatever the group's tier. Throws when the map has no machine that can run the recipe.
  */
@@ -135,7 +143,8 @@ export function pickMachine(
   );
   if (accepting.length > 0) {
     const m = chooseSingleblock(accepting, opts.wantTier, opts.owned);
-    const oc = singleblockOverclock(r, { tier: tierOf(m), amps: m.amps ?? mapAmps });
+    // a machine of another mod runs the recipe at its own fixed rate, never GregTech's overclock (M4)
+    const oc = isModMachineId(m.id) ? fixedRate(r, m) : singleblockOverclock(r, { tier: tierOf(m), amps: m.amps ?? mapAmps });
     return picked({ id: m.id, name: m.name, tier: tierOf(m), kind: 'basic', oc, handCraft: false });
   }
 
@@ -143,6 +152,7 @@ export function pickMachine(
   const multis = machines.filter((m) => m.kind === 'multiblock').sort((a, b) => compareMachineId(a.id, b.id));
   const multi = (built === undefined ? undefined : multis.find((m) => built.has(m.id))) ?? multis[0];
   if (multi === undefined) throw new Error(`pickMachine: no machine on ${mapId} runs recipe ${r.id} at ${tierName(opts.groupTier)}`);
+  if (isModMachineId(multi.id)) return picked({ id: multi.id, name: multi.name, tier: tierOf(multi), kind: 'multiblock', oc: fixedRate(r, multi), handCraft: false });
   // Never a hatch above the group's tier, nor one too weak for the recipe (spec §5).
   const hatchTier = clamp(opts.wantTier ?? opts.groupTier, Math.min(voltageTier(r.euPerTick), opts.groupTier), opts.groupTier);
   const oc = multiblockOverclock(
@@ -474,10 +484,15 @@ export function emptyContainers(pack: Pack): ReadonlySet<StuffKey> {
   return set;
 }
 
-/** The warnings that follow from a step's recipe and machine: cleanroom, fast hand-crafting, one energy hatch. */
-export function machineWarnings(lp: LpRecipe, pick: MachinePick, runsPerSecond: number): string[] {
+/**
+ * The warnings that follow from a step's recipe and machine: cleanroom, a duration nobody knows (so the step's machine
+ * count rests on the rate the plan assumed, `fixedRate`), fast hand-crafting, one energy hatch.
+ */
+export function machineWarnings(lp: LpRecipe, pick: MachinePick, runsPerSecond: number, recipe: Recipe): string[] {
   const warnings: string[] = [];
   if (lp.needsCleanroom) warnings.push('Needs a cleanroom');
+  // a recipe the NEI dump named no duration for: the plan ran it at the rate it assumed (M4, `fixedRate`)
+  if (recipe.flags.rateUnknown === true) warnings.push(rateUnknownWarning(recipe));
   // why no Auto Workbench crafts it although the line's crafting is automated (controller ruling 214, user ruling 180 (d))
   if (pick.handCraft && lp.byHand !== undefined) warnings.push(`Crafted by hand: it ${lp.byHand}`);
   if (pick.handCraft && runsPerSecond > HAND_CRAFT_RUNS_PER_SECOND) {
@@ -679,9 +694,13 @@ export function assignOwned(claims: readonly OwnedClaim[], pools: OwnedPools, sh
   return out;
 }
 
-/** A step on a pseudo machine (by hand, the crafting table, the vanilla furnace): no owned machines, no build cost. */
-function isPseudo(pick: MachinePick): boolean {
-  return pick.handCraft || isPseudoMachineId(pick.id);
+/**
+ * A step on a machine with nothing to build: by hand, one of the pseudo machines (the crafting table, the vanilla
+ * furnace), or a loader placeholder (`Machine.placeholder`, an NEI handler that names no machine). Such a step has no
+ * owned machines, no build cost and no layout unit (multi-mod phase 2, M4).
+ */
+function isPseudo(pack: Pack, pick: MachinePick): boolean {
+  return pick.handCraft || needsNoBuildId(pack, pick.id);
 }
 
 /**
@@ -690,8 +709,8 @@ function isPseudo(pick: MachinePick): boolean {
  * only use owned machines and, with sharing, its pool (`poolKey` of its option and sharing key); and an `also` claim per
  * option of `StepMachines.others`, taking that option's owned share. None for a pseudo step.
  */
-function ownedClaims(p: PickedRecipe, runsPerSecond: number, model: BuildModel | undefined): OwnedClaim[] {
-  if (isPseudo(p.pick)) return [];
+function ownedClaims(pack: Pack, p: PickedRecipe, runsPerSecond: number, model: BuildModel | undefined): OwnedClaim[] {
+  if (isPseudo(pack, p.pick)) return [];
   const decided = p.decided;
   const others = decided?.others ?? [];
   let besides = 0;
@@ -816,7 +835,7 @@ export function planSteps(
   line.bought = boughtGoods(sol.buys);
   const picked = pickStepMachines(pack, graph, sol.runs, { settings, groupTier, coilHeat, owned, multiblocks, machines: sol.machines });
   const shared = model?.share ?? sharesMachines(settings);
-  const assigned = assignOwned(picked.flatMap((p) => ownedClaims(p, p.runs * perSecondScale, model)), pools, shared);
+  const assigned = assignOwned(picked.flatMap((p) => ownedClaims(pack, p, p.runs * perSecondScale, model)), pools, shared);
 
   // Every owned machine (type, unit) and the steps on it, for `sharedWith`; every pool and its steps.
   const onUnit = new Map<string, Set<string>>();
@@ -840,7 +859,7 @@ export function planSteps(
     const runsPerSecond = p.runs * perSecondScale;
     const perMachine = p.pick.runsPerSecondPerMachine;
     const a = assigned.get(p.id);
-    const warnings = machineWarnings(p.lp, p.pick, runsPerSecond);
+    const warnings = machineWarnings(p.lp, p.pick, runsPerSecond, p.recipe);
     if (apart.has(p.id)) warnings.push(ownOutputWarning(p.pick.name));
     if (a === undefined) {
       const count = Math.max(1, wholeMachines(runsPerSecond / perMachine));
