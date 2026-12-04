@@ -5,7 +5,7 @@ import {
   dimRows, dimOverridePatch, toggleList, parseAmount, groupDimRows, parseCost, STEP_CHARGE_PRESETS, ownableMachineGroups, ownedMachineLabel, ownedWith,
   ownedWithout, parseOwnedCount, BUILD_HORIZON_PRESETS, horizonChoice, horizonPatch, buildTierOptions, buildTierPatch, MULTIBLOCK_CHOICES, multiblocksPatch,
   RAW_CAP_PRESETS, rawCapChoice, rawCapOf, rawCapPatch,
-  inputsOnlyFromPlan, inputsOnlyPatch,
+  inputsOnlyFromPlan, inputsOnlyPatch, packLine,
 } from '../../src/client/views/settings-model.ts';
 import {
   BuildHorizonField, BuildTierField, HaveSupplySection, InputsOnlySection, MultiblocksField, OptionPinsSection, RawCapField, ReuseOwnedField, SettingsPanel, StepChargeField,
@@ -64,6 +64,18 @@ describe('settings model', () => {
       world: { scanId: null, baseId: null }, placement: null, marks: {}, notes: [] }} plan={null} send={() => {}} me="Ann" />);
     for (const s of ['Make', 'Make N (batch)', 'Tier', 'Reachable dimensions', 'Logistics', 'EnderIO conduits', 'Material costs', 'Skip recipe groups', 'We already make', 'Lava and stone-dust centrifuging'])
       expect(html).toContain(s);
+  });
+  it('names the active export by its pack and GregTech versions, pack alone left out when the pack version is unknown', () => {
+    const manifest = (packVersion: string): PackInfo['manifest'] => ({ packVersion, gtVersion: '5.09.54.183' }) as PackInfo['manifest'];
+    const withPack: PackInfo = { ...info, manifest: manifest('2.9.0-RC-1') };
+    const unknownPack: PackInfo = { ...info, manifest: manifest('unknown') };
+    expect(packLine(withPack)).toBe('Pack 2.9.0-RC-1 · GregTech 5.09.54.183');
+    expect(packLine(unknownPack)).toBe('GregTech 5.09.54.183');
+    expect(packLine(null)).toBeNull();
+    expect(panelOf(defaultSettings(), null, withPack)).toContain('Pack 2.9.0-RC-1 · GregTech 5.09.54.183');
+    const unknownHtml = panelOf(defaultSettings(), null, unknownPack);
+    expect(unknownHtml).toContain('GregTech 5.09.54.183');
+    expect(unknownHtml).not.toContain('Pack unknown');
   });
   it('groups rows by rocket and names overrides and progression', () => {
     const wide = { ...info, dimensions: [...info.dimensions, { key: 'mars', id: 29, name: 'Mars', mod: 'galacticraft', kind: 'planet' as const, rocketTier: 2, defaultTier: 4 },
